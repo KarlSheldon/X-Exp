@@ -487,7 +487,7 @@ def main():
             print(f"[mkusbimg] Staged /usr/bin/amigaweb ({os.path.getsize(aw_dst) // 1024} KiB)")
         for aw_app in ("amigawebirc", "amitelnet", "amigaftp60", "amijs", "amiwork",
                        "amigamarkdown", "amigajson", "amigapdf", "aixhelp", "amidock", "sysspeed",
-                       "aminetsearch", "aixdev", "amigaconv", "aixasm", "aipyide",
+                       "aminetsearch", "aixdev", "amigaconv", "aixasm", "aipyide", "rustc", "cargo", "airustide",
                        "boingball", "bobsdemo", "pascalsprites", "memacs", "wbmenuedit",
                        "amigithub", "mesa3ddemo", "aixpacker", "aixopus", "iffcheck", "aerion", "clipman", "clipprefs"):
             sp = os.path.join(build_dir, aw_app)
@@ -545,6 +545,69 @@ def main():
                     "  '/usr/bin/aipyide --rexx-cmd \"STATUS\"'\n"
                     "  '/usr/bin/aipyide --rexx-cmd \"CHECK\"'\n"
                     "  '/usr/bin/aipyide --rexx-cmd \"HELP arexx\"'\n"
+                    "END\n"
+                )
+        if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "rustc")):
+            _repo_rs = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            ub = os.path.join(sys_dir, "usr", "bin")
+            for sym_nm in ("rustfmt", "rustdoc"):
+                sp = os.path.join(ub, sym_nm)
+                if os.path.lexists(sp):
+                    os.unlink(sp)
+                os.symlink("rustc", sp)
+            _rs_lib_dst = os.path.join(sys_dir, "usr", "lib", "rust")
+            _rs_cr_dst = os.path.join(_rs_lib_dst, "crates")
+            _rs_inc_dst = os.path.join(sys_dir, "usr", "include", "rust")
+            os.makedirs(_rs_cr_dst, exist_ok=True)
+            os.makedirs(_rs_inc_dst, exist_ok=True)
+            _rs_a = os.path.join(build_dir, "librust_std.a")
+            if os.path.isfile(_rs_a):
+                shutil.copy2(_rs_a, os.path.join(_rs_lib_dst, "librust_std.a"))
+            _rs_h = os.path.join(_repo_rs, "rust", "runtime", "rust_std.h")
+            if os.path.isfile(_rs_h):
+                shutil.copy2(_rs_h, os.path.join(_rs_inc_dst, "rust_std.h"))
+            _rs_mf = os.path.join(_repo_rs, "rust", "crates", "crates_manifest.txt")
+            if os.path.isfile(_rs_mf):
+                shutil.copy2(_rs_mf, os.path.join(_rs_cr_dst, "crates_manifest.txt"))
+            _amiga_elf_a = os.path.join(build_dir, "ndk", "libamiga_elf.a")
+            if not os.path.isfile(_amiga_elf_a):
+                _amiga_elf_a = os.path.join(build_dir, "libamiga_elf.a")
+            if os.path.isfile(_amiga_elf_a):
+                shutil.copy2(_amiga_elf_a, os.path.join(sys_dir, "usr", "lib", "libamiga_elf.a"))
+            print("[mkusbimg] Staged Rust 2021 runtime (librust_std.a + headers + crates + rustfmt/rustdoc)")
+        if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "airustide")):
+            ub = os.path.join(sys_dir, "usr", "bin")
+            for sym_nm in ("RustIDE", "rustide"):
+                sp = os.path.join(ub, sym_nm)
+                if os.path.lexists(sp):
+                    os.unlink(sp)
+                os.symlink("airustide", sp)
+            _rs_ex_src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                      "apps", "airustide", "examples")
+            if os.path.isdir(_rs_ex_src):
+                _rs_ex_dst = os.path.join(sys_dir, "Examples", "Rust")
+                os.makedirs(_rs_ex_dst, exist_ok=True)
+                copy_tree_symlinks(_rs_ex_src, _rs_ex_dst)
+                print("[mkusbimg] Staged SYS:Examples/Rust/")
+            _rexx_dir_rs = os.path.join(sys_dir, "REXX")
+            os.makedirs(_rexx_dir_rs, exist_ok=True)
+            with open(os.path.join(_rexx_dir_rs, "rustide_demo.rexx"), "w", encoding="utf-8", newline="\n") as rf:
+                rf.write(
+                    "/* AmI x64 RustIDE ARexx Automation Demo */\n"
+                    "OPTIONS RESULTS\n"
+                    "IF SHOW('P', 'RUSTIDE.1') THEN DO\n"
+                    "  ADDRESS 'RUSTIDE.1'\n"
+                    "  STATUS; SAY 'STATUS:' RESULT\n"
+                    "  CHECK; SAY 'CHECK:' RESULT\n"
+                    "  TEST; SAY 'TEST:' RESULT\n"
+                    "  CRATES; SAY 'CRATES:' RESULT\n"
+                    "  HELP ownership; SAY 'HELP:' RESULT\n"
+                    "END\n"
+                    "ELSE DO\n"
+                    "  ADDRESS COMMAND\n"
+                    "  '/usr/bin/airustide --rexx-cmd \"STATUS\"'\n"
+                    "  '/usr/bin/airustide --rexx-cmd \"CHECK\"'\n"
+                    "  '/usr/bin/airustide --rexx-cmd \"HELP ownership\"'\n"
                     "END\n"
                 )
         if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "memacs")):

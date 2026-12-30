@@ -1436,6 +1436,7 @@ void wb_desktop_open_file(const char *path) {
     if (wb_stricmp(base, "AiXDev") == 0) { wb_app_aixdev(NULL); return; }
     if (wb_stricmp(base, "AiXAsm") == 0) { wb_app_aixasm(NULL); return; }
     if (wb_stricmp(base, "PyIDE") == 0 || wb_stricmp(base, "AiPyIDE") == 0 || wb_stricmp(base, "PythonIDE") == 0) { wb_app_aipyide(NULL); return; }
+    if (wb_stricmp(base, "RustIDE") == 0 || wb_stricmp(base, "AiRustIDE") == 0) { wb_app_airustide(NULL); return; }
     if (wb_stricmp(base, "AiXHelp") == 0) { wb_app_aixhelp(NULL); return; }
     if (wb_stricmp(base, "BoingBall") == 0) { wb_app_boingball(NULL); return; }
     if (wb_stricmp(base, "BobsDemo") == 0) { wb_app_bobsdemo(NULL); return; }
@@ -2314,6 +2315,7 @@ static void wb_menu_populate_defaults(void) {
     wbm_add_ent(0, "Mesa3D / Vulkan Demo...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "mesa3ddemo");
     wbm_add_ent(0, "AmI x64 Asm 68060 IDE...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "aixasm");
     wbm_add_ent(0, "AmI x64 PyIDE (Python 3.12)...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "aipyide");
+    wbm_add_ent(0, "AmI x64 RustIDE (Rust 2021)...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "airustide");
 
     /* 4: Internet */
     wbm_add_menu("Internet");
@@ -3065,6 +3067,7 @@ static void wbm_exec_builtin(const char *t, struct Window *aw, drawer_win_t *dw)
     if (wb_strcmp(t, "mesa3ddemo") == 0) { wb_app_mesa3ddemo(NULL); return; }
     if (wb_strcmp(t, "aixasm") == 0) { wb_app_aixasm(NULL); return; }
     if (wb_strcmp(t, "aipyide") == 0) { wb_app_aipyide(NULL); return; }
+    if (wb_strcmp(t, "airustide") == 0) { wb_app_airustide(NULL); return; }
     if (wb_strcmp(t, "amigaweb") == 0) { wb_app_amigaweb(NULL); return; }
     if (wb_strcmp(t, "amigawebirc") == 0) { wb_app_amigawebirc(NULL); return; }
     if (wb_strcmp(t, "amitelnet") == 0) { wb_app_amitelnet(NULL); return; }

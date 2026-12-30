@@ -4625,6 +4625,7 @@ void wb_app_aminetsearch(const char *arg)  { wb_launch_aw_app("/usr/bin/aminetse
 void wb_app_aixdev(const char *arg)        { wb_launch_aw_app("/usr/bin/aixdev", arg); }
 void wb_app_aixasm(const char *arg)        { wb_launch_aw_app("/usr/bin/aixasm", arg); }
 void wb_app_aipyide(const char *arg)       { wb_launch_aw_app("/usr/bin/aipyide", arg); }
+void wb_app_airustide(const char *arg)     { wb_launch_aw_app("/usr/bin/airustide", arg); }
 void wb_app_aixhelp(const char *arg)       { wb_launch_aw_app("/usr/bin/aixhelp", arg); }
 void wb_app_boingball(const char *arg)     { wb_launch_aw_app("/usr/bin/boingball", arg); }
 void wb_app_bobsdemo(const char *arg)      { wb_launch_aw_app("/usr/bin/bobsdemo", arg); }
@@ -4702,6 +4703,7 @@ void wb_app_aminetsearch(const char *arg)  { (void)arg; }
 void wb_app_aixdev(const char *arg)        { (void)arg; }
 void wb_app_aixasm(const char *arg)        { (void)arg; }
 void wb_app_aipyide(const char *arg)       { (void)arg; }
+void wb_app_airustide(const char *arg)     { (void)arg; }
 void wb_app_aixhelp(const char *arg)       { (void)arg; }
 void wb_app_boingball(const char *arg)     { (void)arg; }
 void wb_app_bobsdemo(const char *arg)      { (void)arg; }

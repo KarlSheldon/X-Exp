@@ -190,6 +190,29 @@ if(BUILD_HOST_TESTS)
     target_include_directories(test_pyide PRIVATE apps/aipyide)
     add_test(NAME aipyide_suite COMMAND test_pyide)
 
+    add_executable(rustc_host
+        rust/compiler/rs_lexer.c
+        rust/compiler/rs_parser.c
+        rust/compiler/rs_check.c
+        rust/compiler/rs_codegen.c
+        rust/compiler/rs_driver.c
+    )
+    target_include_directories(rustc_host PRIVATE rust/compiler)
+    target_compile_options(rustc_host PRIVATE -O2 -Wall -Wno-unused-function)
+
+    add_executable(cargo_host rust/cargo/cargo_main.c)
+    target_compile_options(cargo_host PRIVATE -O2 -Wall)
+
+    add_executable(test_rust_ide
+        apps/airustide/rustide_syntax.c
+        apps/airustide/rustide_help.c
+        tests/airustide/test_rust_ide.c
+    )
+    target_include_directories(test_rust_ide PRIVATE apps/airustide)
+    add_dependencies(test_rust_ide rustc_host cargo_host)
+    add_test(NAME airustide_and_rustc_suite
+             COMMAND test_rust_ide ${CMAKE_SOURCE_DIR} $<TARGET_FILE:rustc_host> $<TARGET_FILE:cargo_host>)
+
     add_executable(elf2hunk ndk/tools/elf2hunk.c)
     add_executable(flexcat ndk/tools/flexcat.c)
     if(UNIX)
@@ -1976,6 +1999,76 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
         )
         add_custom_target(aipyide_m68k ALL DEPENDS ${AIPYIDE_BIN})
 
+        set(RUST_STD_LIB ${CMAKE_BINARY_DIR}/librust_std.a)
+        add_custom_command(
+            OUTPUT ${RUST_STD_LIB}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS} -Wno-unused-function
+                    -I${CMAKE_SOURCE_DIR}/rust/runtime
+                    -c ${CMAKE_SOURCE_DIR}/rust/runtime/rust_std.c
+                    -o ${CMAKE_BINARY_DIR}/rust_std_m68k.o
+            COMMAND ${M68K_AR} rcs ${RUST_STD_LIB} ${CMAKE_BINARY_DIR}/rust_std_m68k.o
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${CMAKE_BINARY_DIR}/rust_std_m68k.o
+            DEPENDS ${CMAKE_SOURCE_DIR}/rust/runtime/rust_std.h
+                    ${CMAKE_SOURCE_DIR}/rust/runtime/rust_std.c
+        )
+        add_custom_target(rust_std_m68k ALL DEPENDS ${RUST_STD_LIB})
+
+        set(RUSTC_BIN ${CMAKE_BINARY_DIR}/rustc)
+        add_custom_command(
+            OUTPUT ${RUSTC_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS} -Wno-unused-function
+                    -I${CMAKE_SOURCE_DIR}/rust/compiler
+                    ${CMAKE_SOURCE_DIR}/rust/compiler/rs_lexer.c
+                    ${CMAKE_SOURCE_DIR}/rust/compiler/rs_parser.c
+                    ${CMAKE_SOURCE_DIR}/rust/compiler/rs_check.c
+                    ${CMAKE_SOURCE_DIR}/rust/compiler/rs_codegen.c
+                    ${CMAKE_SOURCE_DIR}/rust/compiler/rs_driver.c
+                    -o ${RUSTC_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${RUSTC_BIN} ${RUSTC_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${RUSTC_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/rust/compiler/rs_common.h
+                    ${CMAKE_SOURCE_DIR}/rust/compiler/rs_lexer.c
+                    ${CMAKE_SOURCE_DIR}/rust/compiler/rs_parser.c
+                    ${CMAKE_SOURCE_DIR}/rust/compiler/rs_check.c
+                    ${CMAKE_SOURCE_DIR}/rust/compiler/rs_codegen.c
+                    ${CMAKE_SOURCE_DIR}/rust/compiler/rs_driver.c
+        )
+        add_custom_target(rustc_m68k ALL DEPENDS ${RUSTC_BIN})
+
+        set(CARGO_BIN ${CMAKE_BINARY_DIR}/cargo)
+        add_custom_command(
+            OUTPUT ${CARGO_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    ${CMAKE_SOURCE_DIR}/rust/cargo/cargo_main.c
+                    -o ${CARGO_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${CARGO_BIN} ${CARGO_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${CARGO_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/rust/cargo/cargo_main.c
+        )
+        add_custom_target(cargo_m68k ALL DEPENDS ${CARGO_BIN})
+
+        set(AIRUSTIDE_BIN ${CMAKE_BINARY_DIR}/airustide)
+        add_custom_command(
+            OUTPUT ${AIRUSTIDE_BIN}
+            COMMAND ${M68K_GCC} ${AW_C_FLAGS}
+                    -I${CMAKE_SOURCE_DIR}/apps/airustide
+                    -I${CMAKE_SOURCE_DIR}/pascal/ide
+                    ${CMAKE_SOURCE_DIR}/apps/airustide/rustide_main.c
+                    ${CMAKE_SOURCE_DIR}/apps/airustide/rustide_syntax.c
+                    ${CMAKE_SOURCE_DIR}/apps/airustide/rustide_help.c
+                    ${NDK_LIBAMIGA_ELF}
+                    -o ${AIRUSTIDE_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AIRUSTIDE_BIN} ${AIRUSTIDE_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AIRUSTIDE_BIN}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/apps/airustide/rustide.h
+                    ${CMAKE_SOURCE_DIR}/apps/airustide/rustide_main.c
+                    ${CMAKE_SOURCE_DIR}/apps/airustide/rustide_syntax.c
+                    ${CMAKE_SOURCE_DIR}/apps/airustide/rustide_help.c
+                    ${CMAKE_SOURCE_DIR}/pascal/ide/bp_font_cp437.h
+                    ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(airustide_m68k ALL DEPENDS ${AIRUSTIDE_BIN})
+
         set(IFFCHECK_BIN ${CMAKE_BINARY_DIR}/iffcheck)
         add_custom_command(
             OUTPUT ${IFFCHECK_BIN}
@@ -2130,7 +2223,7 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
     add_custom_command(
         OUTPUT ${USB_IMG}
         COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/image/mkusbimg.py ${CMAKE_BINARY_DIR} ${USB_IMG} ${SYSROOT_ARG}
-        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${AMINET_LIBS_TEST} ${AMINET_LIBS_WAVE3_TEST} ${WAVE3_DEV_TEST} ${PORT_REDIR_TEST} ${AMINET_DEV_HANDLER_TEST} ${AMINET_LIB_DEPS} ${REDIR_DEV_DEPS} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} ${AMIGAWEB_BIN} ${AERION_BIN} ${CLIPMAN_BIN} ${CLIPPREFS_BIN} ${AIPYIDE_BIN} ${GDRIVED_BIN} ${BP7_RTL_AMIGA} ${BP7_RTL_POSIX} ${BP7_SDK_AMIGA} ${BP7_SDK_POSIX} ${BPC_BIN} ${BP_IDE_BIN} ${AMIGAWORK_BINS} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
+        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${AMINET_LIBS_TEST} ${AMINET_LIBS_WAVE3_TEST} ${WAVE3_DEV_TEST} ${PORT_REDIR_TEST} ${AMINET_DEV_HANDLER_TEST} ${AMINET_LIB_DEPS} ${REDIR_DEV_DEPS} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} ${AMIGAWEB_BIN} ${AERION_BIN} ${CLIPMAN_BIN} ${CLIPPREFS_BIN} ${AIPYIDE_BIN} ${RUST_STD_LIB} ${RUSTC_BIN} ${CARGO_BIN} ${AIRUSTIDE_BIN} ${GDRIVED_BIN} ${BP7_RTL_AMIGA} ${BP7_RTL_POSIX} ${BP7_SDK_AMIGA} ${BP7_SDK_POSIX} ${BPC_BIN} ${BP_IDE_BIN} ${AMIGAWORK_BINS} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
     )
     add_custom_target(usb_image ALL DEPENDS ${USB_IMG})
 
