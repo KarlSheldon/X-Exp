@@ -1170,6 +1170,238 @@ static void test_wave3_jit_opcodes(void) {
     CHECK((g_cj.d[6] & M68K_SR_X) != 0 && (g_cj.d[6] & M68K_SR_V) == 0, "ROL.L/ROR.L preserve X and clear V");
 }
 
+static uint32_t test_jit_hash(uint32_t va_pc, uint32_t pa_pc, uint8_t is_super) {
+    uint32_t h = ((va_pc >> 1) * 2654435761U) ^
+                 ((pa_pc >> 1) * 2246822519U) ^
+                 (is_super ? 0x9E3779B9U : 0U);
+    return (h ^ (h >> 13)) & 8191U;
+}
+
+/* 16. Full-ext EA (0170/0171), dynamic shifts, DIVU.L/DIVS.L, ADDX/SUBX Z rule, BFEXTU/BFEXTS, negative cache */
+static void test_python_jit_enhancements(void) {
+    /* A. Full-extension EA words (0170 disp32 & 0171 PLT memory-indirect) */
+    setup_pair(0x1000, 0x00010000);
+    g_ci.a[0] = g_cj.a[0] = 0x00002000U;
+    g_ci.d[2] = g_cj.d[2] = 2U;
+    w32(g_ram_i, 0x00003000U, 0x11223344U);
+    w32(g_ram_i, 0x00003008U, 0x55667788U);
+    w32(g_ram_i, 0x00003100U, 0x00003200U); /* indirect pointer for ([d32,A0],d32) */
+    w32(g_ram_i, 0x00003210U, 0xCAFEBABEU);
+    w32(g_ram_i, 0x00004000U, 0xDEAD0001U); /* (d32,PC) data */
+    w32(g_ram_i, 0x00004010U, 0x00005000U); /* PLT indirect target for jmp ([d32,PC]) */
+    {
+        asm_t a = { g_ram_i, 0x1000 };
+        /* MOVE.L (0x1000,A0), D0 -> 0170 */
+        ew16(&a, 0x2030); ew16(&a, 0x0170); ew32(&a, 0x00001000U);
+        /* MOVE.L (0x1000,A0,D2.L*4), D1 -> 0170 scaled index */
+        ew16(&a, 0x2230); ew16(&a, 0x2D30); ew32(&a, 0x00001000U);
+        /* MOVE.L (d32,PC), D3 -> pc0 is address of ext word */
+        ew16(&a, 0x263B);
+        uint32_t pc0 = a.p;
+        ew16(&a, 0x0170); ew32(&a, 0x00004000U - pc0);
+        /* JSR (d32,PC) to 0x1200 */
+        ew16(&a, 0x4EBB);
+        pc0 = a.p;
+        ew16(&a, 0x0170); ew32(&a, 0x00001200U - pc0);
+        /* MOVE.L ([0x1100,A0],0x10), D4 -> memory indirect */
+        ew16(&a, 0x2830); ew16(&a, 0x0173); ew32(&a, 0x00001100U); ew32(&a, 0x00000010U);
+        /* JMP ([d32,PC]) -> 0171 PLT memory indirect to 0x5000 */
+        ew16(&a, 0x4EFB);
+        pc0 = a.p;
+        ew16(&a, 0x0171); ew32(&a, 0x00004010U - pc0);
+
+        /* Subroutine at 0x1200 */
+        a.p = 0x1200;
+        ew16(&a, 0x5285); /* ADDQ.L #1, D5 */
+        ew16(&a, 0x4E75); /* RTS */
+
+        /* PLT target at 0x5000 */
+        a.p = 0x5000;
+        ew16(&a, 0x7E2A); /* MOVEQ #42, D7 */
+        ew16(&a, 0x4E72); ew16(&a, 0x2700);
+    }
+    sync_ram();
+    run_pair(60);
+    assert_equiv("test_py_fullext_ea");
+    CHECK(g_cj.d[0] == 0x11223344U && g_cj.d[1] == 0x55667788U && g_cj.d[3] == 0xDEAD0001U &&
+          g_cj.d[4] == 0xCAFEBABEU && g_cj.d[5] == 1U && g_cj.d[7] == 42U,
+          "full-ext EA (0170/0171 PLT) values match");
+
+    /* B. Dynamic register shifts LSL/LSR/ASR Dn,Dm (count=0, normal, >=bits bailout) */
+    setup_pair(0x1000, 0x00010000);
+    g_ci.sr = g_cj.sr = (uint16_t)(M68K_SR_S | M68K_SR_X | M68K_SR_C | M68K_SR_V);
+    g_ci.d[0] = g_cj.d[0] = 0x80000055U;
+    g_ci.d[1] = g_cj.d[1] = 0U;
+    g_ci.d[2] = g_cj.d[2] = 3U;
+    g_ci.d[3] = g_cj.d[3] = 35U;
+    {
+        asm_t a = { g_ram_i, 0x1000 };
+        ew16(&a, 0xE3A8); /* LSL.L D1, D0 (count=0: X preserved=1, C=0, N=1) */
+        ew16(&a, 0x40C4); /* MOVE.W SR, D4 */
+        ew16(&a, 0xE5A8); /* LSL.L D2, D0 (count=3) */
+        ew16(&a, 0xE4A8); /* LSR.L D2, D0 (count=3) */
+        ew16(&a, 0xE4A0); /* ASR.L D2, D0 (count=3) */
+        ew16(&a, 0xE7A8); /* LSL.L D3, D0 (count=35 >= 32 -> bailout) */
+        ew16(&a, 0xE668); /* LSR.W D3, D0 (count=35 >= 16 -> bailout) */
+        ew16(&a, 0xE460); /* ASR.W D2, D0 (count=3) */
+        ew16(&a, 0xE728); /* LSL.B D3, D0 (count=35 >= 8 -> bailout) */
+        ew16(&a, 0x4E72); ew16(&a, 0x2700);
+    }
+    sync_ram();
+    run_pair(60);
+    assert_equiv("test_py_dyn_shifts");
+    CHECK((g_cj.d[4] & (M68K_SR_X | M68K_SR_C | M68K_SR_N | M68K_SR_V)) == (M68K_SR_X | M68K_SR_N),
+          "dyn shift count=0 preserves X, clears C/V, sets N");
+
+    /* C. DIVU.L / DIVS.L (dr==dq, dr!=dq, INT32_MIN/-1 bailout, div-by-zero bailout) */
+    setup_pair(0x1000, 0x00010000);
+    g_ci.d[0] = g_cj.d[0] = 100U;
+    g_ci.d[1] = g_cj.d[1] = 7U;
+    g_ci.d[2] = g_cj.d[2] = 100U;
+    g_ci.d[4] = g_cj.d[4] = (uint32_t)-100;
+    g_ci.d[5] = g_cj.d[5] = 0x80000000U;
+    g_ci.d[6] = g_cj.d[6] = 0xFFFFFFFFU;
+    w32(g_ram_i, 5 * 4, 0x00001800U); /* vector 5: zero divide */
+    {
+        asm_t a = { g_ram_i, 0x1000 };
+        ew16(&a, 0x4C41); ew16(&a, 0x0000); /* DIVU.L D1, D0 (dr==dq) */
+        ew16(&a, 0x4C41); ew16(&a, 0x2003); /* DIVU.L D1, D3:D2 (q=14, r=2) */
+        ew16(&a, 0x4C41); ew16(&a, 0x4807); /* DIVS.L D1, D7:D4 (q=-14, r=-2) */
+        ew16(&a, 0x4C46); ew16(&a, 0x5805); /* DIVS.L D6, D5 (INT32_MIN / -1 -> bailout) */
+        ew16(&a, 0x7200);                   /* MOVEQ #0, D1 */
+        ew16(&a, 0x4C41); ew16(&a, 0x0000); /* DIVU.L D1, D0 (div by zero -> vector 5) */
+        a.p = 0x1800;
+        ew16(&a, 0x4E72); ew16(&a, 0x2700);
+    }
+    sync_ram();
+    run_pair(60);
+    assert_equiv("test_py_divl");
+    CHECK(g_cj.d[0] == 14U && g_cj.d[2] == 14U && g_cj.d[3] == 2U &&
+          g_cj.d[4] == (uint32_t)-14 && g_cj.d[7] == (uint32_t)-2,
+          "DIVU.L/DIVS.L quotients and remainders match");
+
+    /* D. ADDX / SUBX Dn,Dn Z-flag preservation rule across .B/.W/.L */
+    setup_pair(0x1000, 0x00010000);
+    g_ci.sr = g_cj.sr = (uint16_t)(M68K_SR_S | M68K_SR_X); /* X=1, Z=0 */
+    g_ci.d[0] = g_cj.d[0] = 0xFFFFFFFFU;
+    g_ci.d[1] = g_cj.d[1] = 0x00000000U;
+    {
+        asm_t a = { g_ram_i, 0x1000 };
+        /* old_Z=0, res=0 -> Z MUST stay 0! */
+        ew16(&a, 0xD181); /* ADDX.L D1, D0 (0xFFFFFFFF + 0 + 1 = 0, C=X=1) */
+        ew16(&a, 0x40C2); /* MOVE.W SR, D2 */
+        /* Set Z=1, X=1, then res=0 -> Z MUST stay 1! */
+        ew16(&a, 0x4283); /* CLR.L D3 -> Z=1, X stays 1 */
+        ew16(&a, 0x9781); /* SUBX.L D1, D3? wait D3 - 0 - 1 = -1; use D3=1, X=1 -> 0 */
+        ew16(&a, 0x7601); /* MOVEQ #1, D3 -> Z=0; instead use SUBX.B with D3=0, D1=0, X=0 */
+        ew16(&a, 0x44FC); ew16(&a, 0x0014); /* MOVE #0x14, CCR (X=1, Z=1) */
+        ew16(&a, 0x78FF); /* MOVEQ #-1, D4 (sets N=1, Z=0) */
+        ew16(&a, 0x44FC); ew16(&a, 0x0014); /* MOVE #0x14, CCR (X=1, Z=1) */
+        ew16(&a, 0xD901); /* ADDX.B D1, D4 (0xFF + 0 + 1 = 0x00, old_Z=1 -> Z=1!) */
+        ew16(&a, 0x40C5); /* MOVE.W SR, D5 */
+        ew16(&a, 0x44FC); ew16(&a, 0x0004); /* MOVE #0x04, CCR (X=0, Z=1) */
+        ew16(&a, 0x7C00); /* MOVEQ #0, D6 */
+        ew16(&a, 0x9D41); /* SUBX.W D1, D6 (0 - 0 - 0 = 0, old_Z=1 -> Z=1!) */
+        ew16(&a, 0x40C7); /* MOVE.W SR, D7 */
+        ew16(&a, 0x4E72); ew16(&a, 0x2700);
+    }
+    sync_ram();
+    run_pair(60);
+    assert_equiv("test_py_addx_subx");
+    CHECK((g_cj.d[2] & M68K_SR_Z) == 0 && (g_cj.d[2] & (M68K_SR_X | M68K_SR_C)) == (M68K_SR_X | M68K_SR_C),
+          "ADDX.L old_Z=0 res=0 keeps Z=0 and sets X=C=1");
+    CHECK((g_cj.d[5] & M68K_SR_Z) != 0 && (g_cj.d[5] & (M68K_SR_X | M68K_SR_C)) == (M68K_SR_X | M68K_SR_C),
+          "ADDX.B old_Z=1 res=0 keeps Z=1 and sets X=C=1");
+    CHECK((g_cj.d[7] & M68K_SR_Z) != 0 && (g_cj.d[7] & M68K_SR_C) == 0,
+          "SUBX.W old_Z=1 res=0 keeps Z=1 and clears C");
+
+    /* E. BFEXTU / BFEXTS on Dn (trailing low bits must not corrupt Z, left-aligned N, dst==reg) */
+    setup_pair(0x1000, 0x00010000);
+    g_ci.sr = g_cj.sr = (uint16_t)(M68K_SR_S | M68K_SR_X);
+    g_ci.d[0] = g_cj.d[0] = 0x0000FFFFU; /* bits [4..11] == 0x00, trailing bits non-zero! */
+    g_ci.d[3] = g_cj.d[3] = 0x08000001U; /* bits [4..11] == 0x80 (MSB=1) */
+    {
+        asm_t a = { g_ram_i, 0x1000 };
+        ew16(&a, 0xE9C0); ew16(&a, (1 << 12) | (4 << 6) | 8); /* BFEXTU D0{4:8}, D1 -> 0, Z=1, N=0 */
+        ew16(&a, 0x40C2); /* MOVE.W SR, D2 */
+        ew16(&a, 0xE9C3); ew16(&a, (4 << 12) | (4 << 6) | 8); /* BFEXTU D3{4:8}, D4 -> 0x80, N=1, Z=0 */
+        ew16(&a, 0x40C5); /* MOVE.W SR, D5 */
+        ew16(&a, 0xEBC3); ew16(&a, (3 << 12) | (4 << 6) | 8); /* BFEXTS D3{4:8}, D3 -> 0xFFFFFF80, N=1, Z=0 */
+        ew16(&a, 0x40C6); /* MOVE.W SR, D6 */
+        ew16(&a, 0x4E72); ew16(&a, 0x2700);
+    }
+    sync_ram();
+    run_pair(60);
+    assert_equiv("test_py_bfext");
+    CHECK(g_cj.d[1] == 0U && (g_cj.d[2] & (M68K_SR_Z | M68K_SR_N | M68K_SR_X)) == (M68K_SR_Z | M68K_SR_X),
+          "BFEXTU zero field with non-zero trailing bits sets Z=1 N=0 and preserves X");
+    CHECK(g_cj.d[4] == 0x80U && (g_cj.d[5] & (M68K_SR_N | M68K_SR_Z)) == M68K_SR_N,
+          "BFEXTU sets N=1 from MSB of extracted field");
+    CHECK(g_cj.d[3] == 0xFFFFFF80U && (g_cj.d[6] & (M68K_SR_N | M68K_SR_Z)) == M68K_SR_N,
+          "BFEXTS dst==reg sign-extends and sets N=1 Z=0");
+
+    /* F. Negative cache: uncompilable PC in same set does NOT evict live sibling slot */
+    setup_pair(0x1000, 0x00010000);
+    {
+        uint32_t target_set = test_jit_hash(0x1000, 0x1000, 1);
+        uint32_t pcs[5] = { 0x1000, 0, 0, 0, 0 };
+        int found = 1;
+        for (uint32_t cand = 0x1020; cand < 0x80000 && found < 5; cand += 4) {
+            if (test_jit_hash(cand, cand, 1) == target_set) {
+                pcs[found++] = cand;
+            }
+        }
+        CHECK(found == 5, "found 5 colliding PCs in same JIT set");
+        for (int i = 0; i < 4; i++) {
+            asm_t a = { g_ram_i, pcs[i] };
+            ew16(&a, 0x5280); /* ADDQ.L #1, D0 */
+            ew16(&a, 0x4E75); /* RTS */
+        }
+        /* Uncompilable opcode at pcs[4]: CHK.W D0, D1 (0x4380) falls back to interp */
+        {
+            asm_t a = { g_ram_i, pcs[4] };
+            ew16(&a, 0x4380);
+            ew16(&a, 0x4E75);
+        }
+        sync_ram();
+        m68060_jit_set_enabled(&g_cj, true);
+        /* Fill all 4 ways of target_set */
+        for (int i = 0; i < 4; i++) {
+            for (int r = 0; r < 24; r++) {
+                g_cj.pc = pcs[i];
+                g_cj.a[7] = 0x0000FFE0U;
+                w32(g_ram_j, 0x0000FFE0U, 0x00000800U);
+                m68060_run(&g_cj, 2);
+            }
+        }
+        m68k_jit_stats_t s0, s1;
+        m68060_jit_get_stats(&g_cj, &s0);
+        /* Hit the uncompilable PC repeatedly (1 insn so trailing RTS isn't compiled) */
+        g_cj.d[0] = 1; g_cj.d[1] = 10;
+        for (int r = 0; r < 24; r++) {
+            g_cj.pc = pcs[4];
+            g_cj.a[7] = 0x0000FFE0U;
+            w32(g_ram_j, 0x0000FFE0U, 0x00000800U);
+            m68060_run(&g_cj, 1);
+        }
+        /* Re-run the 4 valid blocks — none should have been evicted or recompiled! */
+        for (int i = 0; i < 4; i++) {
+            g_cj.pc = pcs[i];
+            g_cj.a[7] = 0x0000FFE0U;
+            w32(g_ram_j, 0x0000FFE0U, 0x00000800U);
+            m68060_run(&g_cj, 2);
+        }
+        m68060_jit_get_stats(&g_cj, &s1);
+        if (s1.blocks_compiled != s0.blocks_compiled || s1.jit_hits < s0.jit_hits + 4) {
+            fprintf(stderr, "NEG-CACHE DEBUG: compiled %llu->%llu hits %llu->%llu\n",
+                    (unsigned long long)s0.blocks_compiled, (unsigned long long)s1.blocks_compiled,
+                    (unsigned long long)s0.jit_hits, (unsigned long long)s1.jit_hits);
+        }
+        CHECK(s1.blocks_compiled == s0.blocks_compiled && s1.jit_hits >= s0.jit_hits + 4,
+              "negative cache prevents uncompilable PC from evicting live sibling slots");
+    }
+}
+
 int main(void) {
     test_alu_ccr();
     test_moves_eas();
@@ -1187,6 +1419,7 @@ int main(void) {
     test_pflusha_same_urp_xpage_remap();
     test_x87_fpu_equiv();
     test_wave3_jit_opcodes();
+    test_python_jit_enhancements();
     test_benchmark();
     test_chained_fpu_benchmark();
     m68060_jit_destroy(&g_cj);

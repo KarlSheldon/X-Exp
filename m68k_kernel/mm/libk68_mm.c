@@ -590,7 +590,7 @@ int mmu68_map_user_page_noflush(uint32_t urp, uint32_t va, uint32_t pa, bool wri
 
 int mmu68_map_user_page(uint32_t urp, uint32_t va, uint32_t pa, bool writable) {
     int rc = mmu68_map_user_page_noflush(urp, va, pa, writable);
-    if (urp == g_urp) k68_pflusha_asm();
+    if (urp == g_urp) k68_pflush_page_asm(va);
     return rc;
 }
 
@@ -605,7 +605,7 @@ int mmu68_map_user_page_shared_noflush(uint32_t urp, uint32_t va, uint32_t pa, b
 
 int mmu68_map_user_page_shared(uint32_t urp, uint32_t va, uint32_t pa, bool writable) {
     int rc = mmu68_map_user_page_shared_noflush(urp, va, pa, writable);
-    if (urp == g_urp) k68_pflusha_asm();
+    if (urp == g_urp) k68_pflush_page_asm(va);
     return rc;
 }
 
@@ -626,10 +626,10 @@ void mmu68_unmap_user_page_noflush(uint32_t urp, uint32_t va) {
 
 void mmu68_unmap_user_page(uint32_t urp, uint32_t va) {
     mmu68_unmap_user_page_noflush(urp, va);
-    if (urp == g_urp) k68_pflusha_asm();
+    if (urp == g_urp) k68_pflush_page_asm(va);
 }
 
-int mmu68_protect_user_page_prot(uint32_t urp, uint32_t va, bool readable, bool writable) {
+int mmu68_protect_user_page_prot_noflush(uint32_t urp, uint32_t va, bool readable, bool writable) {
     uint32_t *pte_p = lookup_pte(urp, va);
     if (!pte_p || (*pte_p & 3U) == 0) return -1;
     uint32_t pte = *pte_p;
@@ -648,8 +648,17 @@ int mmu68_protect_user_page_prot(uint32_t urp, uint32_t va, bool readable, bool 
         pte = pa | PTE_WP | keep_shared | PTE_VALID;
     }
     *pte_p = pte;
-    if (urp == g_urp) k68_pflusha_asm();
     return 0;
+}
+
+int mmu68_protect_user_page_prot(uint32_t urp, uint32_t va, bool readable, bool writable) {
+    int rc = mmu68_protect_user_page_prot_noflush(urp, va, readable, writable);
+    if (rc == 0 && urp == g_urp) k68_pflush_page_asm(va);
+    return rc;
+}
+
+int mmu68_protect_user_page_noflush(uint32_t urp, uint32_t va, bool writable) {
+    return mmu68_protect_user_page_prot_noflush(urp, va, true, writable);
 }
 
 int mmu68_protect_user_page(uint32_t urp, uint32_t va, bool writable) {
@@ -765,7 +774,7 @@ int mmu68_resolve_cow(uint32_t urp, uint32_t fa) {
     } else {
         *pte_p = old_pa | PTE_VALID;
     }
-    if (urp == g_urp) k68_pflusha_asm();
+    if (urp == g_urp) k68_pflush_page_asm(fa);
     return 0;
 }
 

@@ -106,12 +106,18 @@ struct m68k_jit {
     jit_slot_t       slots[JIT_CACHE_SETS][JIT_CACHE_WAYS];
     uint8_t          way_rr[JIT_CACHE_SETS];
     uint8_t          hot_cnt[JIT_CACHE_SETS];
+    uint32_t         bad_va[JIT_CACHE_SETS];
+    uint32_t         bad_pa[JIT_CACHE_SETS];
+    uint8_t          bad_sup[JIT_CACHE_SETS];
+    uint8_t          bad_valid[JIT_CACHE_SETS];
     uint16_t         page_head[JIT_MAX_PAGES];
     uint16_t         slot_next[JIT_CACHE_SLOTS];
     uint16_t         slot_prev[JIT_CACHE_SLOTS];
     uint32_t         chain_in_head[JIT_CACHE_SLOTS];
     uint32_t         chain_in_prev[JIT_MAX_EDGES];
     uint32_t         chain_in_next[JIT_MAX_EDGES];
+    uint32_t         xpage_edges[JIT_MAX_EDGES];
+    uint32_t         xpage_pos[JIT_MAX_EDGES];
     uint8_t          code_page_bitmap[JIT_MAX_PAGES / 8U];
     jit_bail_t       bails[JIT_MAX_BAILS];
     uint8_t          tmp_code[JIT_CODE_HEADROOM];
@@ -609,6 +615,9 @@ typedef struct {
     int32_t  idx_disp;
     uint32_t pc_base; /* for mode 7/3 */
     bool     pc_rel;
+    bool     base_suppress;
+    bool     mem_indirect;
+    int32_t  outer_disp;
 } jea_t;
 
 static bool dec_ea(dec_t *d, int mode, int reg, int sz, bool allow_write_only, jea_t *ea) {
@@ -633,15 +642,69 @@ static bool dec_ea(dec_t *d, int mode, int reg, int sz, bool allow_write_only, j
         case 6: {
             uint16_t ext;
             if (!dec_fetch16(d, &ext)) return false;
-            if (ext & 0x0100U) return false; /* brief extension word only */
-            ea->kind = 2;
-            ea->has_idx = true;
-            ea->idx_is_a = (ext & 0x8000U) != 0;
-            ea->idx_reg = (ext >> 12) & 7;
-            ea->idx_is_long = (ext & 0x0800U) != 0;
-            ea->idx_scale = (ext >> 9) & 3;
-            ea->idx_disp = (int32_t)(int8_t)(ext & 0xFFU);
-            return true;
+            if (!(ext & 0x0100U)) {
+                ea->kind = 2;
+                ea->has_idx = true;
+                ea->idx_is_a = (ext & 0x8000U) != 0;
+                ea->idx_reg = (ext >> 12) & 7;
+                ea->idx_is_long = (ext & 0x0800U) != 0;
+                ea->idx_scale = (ext >> 9) & 3;
+                ea->idx_disp = (int32_t)(int8_t)(ext & 0xFFU);
+                return true;
+            }
+            bool bs = (ext & 0x0080U) != 0;
+            bool is = (ext & 0x0040U) != 0;
+            int bd_sz = (ext >> 4) & 3;
+            int iis = ext & 7;
+            if (bd_sz == 0 || iis == 4) return false;
+            int32_t bd = 0;
+            if (bd_sz == 2) {
+                uint16_t w;
+                if (!dec_fetch16(d, &w)) return false;
+                bd = (int32_t)(int16_t)w;
+            } else if (bd_sz == 3) {
+                uint32_t l;
+                if (!dec_fetch32(d, &l)) return false;
+                bd = (int32_t)l;
+            }
+            if (iis == 0) {
+                if (bs && is) {
+                    ea->kind = 2;
+                    ea->is_abs = true;
+                    ea->abs_va = (uint32_t)bd;
+                    return true;
+                }
+                ea->kind = 2;
+                ea->base_suppress = bs;
+                ea->has_idx = !is;
+                ea->idx_is_a = (ext & 0x8000U) != 0;
+                ea->idx_reg = (ext >> 12) & 7;
+                ea->idx_is_long = (ext & 0x0800U) != 0;
+                ea->idx_scale = (ext >> 9) & 3;
+                ea->idx_disp = bd;
+                ea->disp = bd;
+                return true;
+            }
+            if (is && (iis == 1 || iis == 2 || iis == 3)) {
+                int32_t od = 0;
+                if (iis == 2) {
+                    uint16_t w;
+                    if (!dec_fetch16(d, &w)) return false;
+                    od = (int32_t)(int16_t)w;
+                } else if (iis == 3) {
+                    uint32_t l;
+                    if (!dec_fetch32(d, &l)) return false;
+                    od = (int32_t)l;
+                }
+                ea->kind = 2;
+                ea->mem_indirect = true;
+                ea->base_suppress = bs;
+                ea->disp = bd;
+                ea->idx_disp = bd;
+                ea->outer_disp = od;
+                return true;
+            }
+            return false;
         }
         case 7:
             switch (reg) {
@@ -668,14 +731,78 @@ static bool dec_ea(dec_t *d, int mode, int reg, int sz, bool allow_write_only, j
                     uint32_t pc0 = d->cur_va;
                     uint16_t ext;
                     if (!dec_fetch16(d, &ext)) return false;
-                    if (ext & 0x0100U) return false;
-                    ea->kind = 2; ea->pc_rel = true; ea->pc_base = pc0; ea->has_idx = true;
-                    ea->idx_is_a = (ext & 0x8000U) != 0;
-                    ea->idx_reg = (ext >> 12) & 7;
-                    ea->idx_is_long = (ext & 0x0800U) != 0;
-                    ea->idx_scale = (ext >> 9) & 3;
-                    ea->idx_disp = (int32_t)(int8_t)(ext & 0xFFU);
-                    return true;
+                    if (!(ext & 0x0100U)) {
+                        ea->kind = 2; ea->pc_rel = true; ea->pc_base = pc0; ea->has_idx = true;
+                        ea->idx_is_a = (ext & 0x8000U) != 0;
+                        ea->idx_reg = (ext >> 12) & 7;
+                        ea->idx_is_long = (ext & 0x0800U) != 0;
+                        ea->idx_scale = (ext >> 9) & 3;
+                        ea->idx_disp = (int32_t)(int8_t)(ext & 0xFFU);
+                        return true;
+                    }
+                    bool bs = (ext & 0x0080U) != 0;
+                    bool is = (ext & 0x0040U) != 0;
+                    int bd_sz = (ext >> 4) & 3;
+                    int iis = ext & 7;
+                    if (bd_sz == 0 || iis == 4) return false;
+                    int32_t bd = 0;
+                    if (bd_sz == 2) {
+                        uint16_t w;
+                        if (!dec_fetch16(d, &w)) return false;
+                        bd = (int32_t)(int16_t)w;
+                    } else if (bd_sz == 3) {
+                        uint32_t l;
+                        if (!dec_fetch32(d, &l)) return false;
+                        bd = (int32_t)l;
+                    }
+                    if (iis == 0) {
+                        if (!bs && is) {
+                            ea->kind = 2;
+                            ea->is_abs = true;
+                            ea->abs_va = pc0 + (uint32_t)bd;
+                            return true;
+                        }
+                        if (bs && is) {
+                            ea->kind = 2;
+                            ea->is_abs = true;
+                            ea->abs_va = (uint32_t)bd;
+                            return true;
+                        }
+                        ea->kind = 2;
+                        ea->pc_rel = true;
+                        ea->pc_base = pc0;
+                        ea->base_suppress = bs;
+                        ea->has_idx = !is;
+                        ea->idx_is_a = (ext & 0x8000U) != 0;
+                        ea->idx_reg = (ext >> 12) & 7;
+                        ea->idx_is_long = (ext & 0x0800U) != 0;
+                        ea->idx_scale = (ext >> 9) & 3;
+                        ea->idx_disp = bd;
+                        ea->disp = bd;
+                        return true;
+                    }
+                    if (is && (iis == 1 || iis == 2 || iis == 3)) {
+                        int32_t od = 0;
+                        if (iis == 2) {
+                            uint16_t w;
+                            if (!dec_fetch16(d, &w)) return false;
+                            od = (int32_t)(int16_t)w;
+                        } else if (iis == 3) {
+                            uint32_t l;
+                            if (!dec_fetch32(d, &l)) return false;
+                            od = (int32_t)l;
+                        }
+                        ea->kind = 2;
+                        ea->mem_indirect = true;
+                        ea->pc_rel = true;
+                        ea->pc_base = pc0;
+                        ea->base_suppress = bs;
+                        ea->disp = bd;
+                        ea->idx_disp = bd;
+                        ea->outer_disp = od;
+                        return true;
+                    }
+                    return false;
                 }
                 case 4: {
                     ea->kind = 3;
@@ -705,7 +832,7 @@ static bool ea_is_writable(const jea_t *ea) {
 static bool ea_uses_an(const jea_t *ea, int an) {
     if (ea->kind == 1 && ea->reg == an) return true;
     if (ea->kind == 2) {
-        if (!ea->is_abs && !ea->pc_rel && ea->reg == an) return true;
+        if (!ea->is_abs && !ea->pc_rel && !ea->base_suppress && ea->reg == an) return true;
         if (ea->has_idx && ea->idx_is_a && ea->idx_reg == an) return true;
     }
     return false;
@@ -715,28 +842,36 @@ static uint32_t ea_step(const jea_t *ea) {
     return (uint32_t)((ea->sz == 1 && ea->reg == 7) ? 2 : ea->sz);
 }
 
-/* Compute memory EA address into EAX. Clobbers EAX, ECX (and R8 if indexed). Preserves EDX! */
-static void em_ea_addr(emit_t *e, const jea_t *ea) {
-    if (ea->is_abs) {
+/* Compute memory EA address into EAX. Clobbers EAX, ECX (and R8-R11 if mem_indirect). Preserves EDX! */
+static void em_ea_addr(emit_t *e, const jea_t *ea, uint8_t is_super) {
+    if (ea->is_abs && !ea->mem_indirect) {
         em_mov_r32_imm(e, XR_RAX, ea->abs_va);
         return;
     }
-    if (ea->has_idx) {
-        if (ea->pc_rel) em_mov_r32_imm(e, XR_RAX, ea->pc_base);
+    if (ea->has_idx || ea->pc_rel || ea->mode == 6) {
+        if (ea->base_suppress) em_mov_r32_imm(e, XR_RAX, 0);
+        else if (ea->pc_rel) em_mov_r32_imm(e, XR_RAX, ea->pc_base);
         else em_load_mem(e, XR_RAX, XR_RBX, (int32_t)off_a(ea->reg), 4);
-        int32_t xoff = (int32_t)(ea->idx_is_a ? off_a(ea->idx_reg) : off_d(ea->idx_reg));
-        if (ea->idx_is_long) em_load_mem(e, XR_RCX, XR_RBX, xoff, 4);
-        else em_load_mem_s(e, XR_RCX, XR_RBX, xoff, 2);
-        if (ea->idx_scale > 0) {
-            em8(e, 0xC1); em8(e, 0xE1); em8(e, (uint8_t)ea->idx_scale);
+        if (ea->has_idx) {
+            int32_t xoff = (int32_t)(ea->idx_is_a ? off_a(ea->idx_reg) : off_d(ea->idx_reg));
+            if (ea->idx_is_long) em_load_mem(e, XR_RCX, XR_RBX, xoff, 4);
+            else em_load_mem_s(e, XR_RCX, XR_RBX, xoff, 2);
+            if (ea->idx_scale > 0) {
+                em8(e, 0xC1); em8(e, 0xE1); em8(e, (uint8_t)ea->idx_scale);
+            }
+            em_alu_rr(e, 0, 4, XR_RAX, XR_RCX); /* add eax, ecx */
         }
-        em_alu_rr(e, 0, 4, XR_RAX, XR_RCX); /* add eax, ecx */
         em_add_r32_imm(e, XR_RAX, ea->idx_disp);
-        return;
+    } else {
+        em_load_mem(e, XR_RAX, XR_RBX, (int32_t)off_a(ea->reg), 4);
+        if (ea->mode == 4) em_add_r32_imm(e, XR_RAX, -(int32_t)ea_step(ea));
+        else if (ea->mode == 5) em_add_r32_imm(e, XR_RAX, ea->disp);
     }
-    em_load_mem(e, XR_RAX, XR_RBX, (int32_t)off_a(ea->reg), 4);
-    if (ea->mode == 4) em_add_r32_imm(e, XR_RAX, -(int32_t)ea_step(ea));
-    else if (ea->mode == 5) em_add_r32_imm(e, XR_RAX, ea->disp);
+    if (ea->mem_indirect) {
+        em_atc_lookup(e, 4, false, is_super);
+        em_be_read_r10(e, XR_RAX, 4);
+        if (ea->outer_disp) em_add_r32_imm(e, XR_RAX, ea->outer_disp);
+    }
 }
 
 static void em_commit_ea(emit_t *e, const jea_t *ea) {
@@ -762,7 +897,7 @@ static void em_read_ea(emit_t *e, const jea_t *ea, int dst, uint8_t is_super) {
     } else if (ea->kind == 3) {
         em_mov_r32_imm(e, dst, ea->imm);
     } else {
-        em_ea_addr(e, ea);
+        em_ea_addr(e, ea, is_super);
         em_atc_lookup(e, ea->sz, false, is_super);
         em_be_read_r10(e, dst, ea->sz);
     }
@@ -1099,8 +1234,16 @@ static void jit_unpatch_edge(struct m68k_jit *jit, uint32_t src_idx, uint32_t k)
     jit->chain_in_prev[edge] = JIT_NO_EDGE;
     jit->chain_in_next[edge] = JIT_NO_EDGE;
 
-    if (!s->is_super && ch->cross_page && jit->user_xpage_chains > 0) {
-        jit->user_xpage_chains--;
+    if (!s->is_super && ch->cross_page && jit->xpage_pos[edge] != JIT_NO_EDGE) {
+        uint32_t pos = jit->xpage_pos[edge];
+        uint32_t last = jit->user_xpage_chains - 1U;
+        if (pos < last) {
+            uint32_t moved = jit->xpage_edges[last];
+            jit->xpage_edges[pos] = moved;
+            jit->xpage_pos[moved] = pos;
+        }
+        jit->xpage_pos[edge] = JIT_NO_EDGE;
+        jit->user_xpage_chains = last;
     }
     ch->target_slot = JIT_NONE;
 }
@@ -1127,7 +1270,11 @@ static void jit_patch_chain(struct m68k_jit *jit, uint32_t src_idx, uint32_t k, 
     jit->chain_in_head[dst_idx] = edge;
 
     ch->target_slot = (uint16_t)dst_idx;
-    if (!s->is_super && ch->cross_page) jit->user_xpage_chains++;
+    if (!s->is_super && ch->cross_page && jit->xpage_pos[edge] == JIT_NO_EDGE) {
+        uint32_t pos = jit->user_xpage_chains++;
+        jit->xpage_edges[pos] = edge;
+        jit->xpage_pos[edge] = pos;
+    }
     jit->stats.chains_patched++;
 }
 
@@ -1148,17 +1295,10 @@ static void jit_unpatch_slot(struct m68k_jit *jit, uint32_t idx) {
 }
 
 static void jit_unpatch_user_xpage_chains(struct m68k_jit *jit) {
-    if (jit->user_xpage_chains == 0) return;
-    for (uint32_t idx = 0; idx < JIT_CACHE_SLOTS && jit->user_xpage_chains > 0; idx++) {
-        jit_slot_t *s = &jit->slots[idx >> 2][idx & 3U];
-        if (!s->valid || s->is_super) continue;
-        for (uint32_t k = 0; k < s->chain_count; k++) {
-            if (s->chains[k].cross_page && s->chains[k].target_slot != JIT_NONE) {
-                jit_unpatch_edge(jit, idx, k);
-            }
-        }
+    while (jit->user_xpage_chains > 0) {
+        uint32_t edge = jit->xpage_edges[jit->user_xpage_chains - 1U];
+        jit_unpatch_edge(jit, edge / JIT_MAX_CHAINS, edge % JIT_MAX_CHAINS);
     }
-    jit->user_xpage_chains = 0;
 }
 
 static void jit_slot_link(struct m68k_jit *jit, uint32_t idx, uint32_t pa_page) {
@@ -1342,7 +1482,7 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
                         em_store_mem(&em, XR_RBX, (int32_t)off_a(dst.reg), XR_RDX, 4);
                         /* MOVEA does not modify CCR */
                     } else {
-                        em_ea_addr(&em, &dst);
+                        em_ea_addr(&em, &dst, is_super);
                         em_atc_lookup(&em, sz, true, is_super);
                         em_mov_rr32(&em, XR_RCX, XR_RDX);
                         em_be_write_r10_ecx(&em, sz);
@@ -1373,7 +1513,7 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
                 jea_t ea;
                 if (dec_ea(&dec, mode, reg, 4, false, &ea) && ea.kind == 2 &&
                     (mode == 2 || mode == 5 || mode == 6 || (mode == 7 && reg <= 3))) {
-                    em_ea_addr(&em, &ea);
+                    em_ea_addr(&em, &ea, is_super);
                     em_store_mem(&em, XR_RBX, (int32_t)OFF_PC, XR_RAX, 4);
                     em_add_r12(&em, (uint32_t)insn_count + 1U);
                     if (exit_patch_count < 8) exit_patches[exit_patch_count++] = em_jmp_rel32(&em);
@@ -1388,7 +1528,7 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
                         em_push32_sp(&em, dec.cur_va, is_super);
                         em_exit_chain_to_pc(&em, (uint32_t)insn_count + 1U, ea.abs_va, NULL, NULL);
                     } else {
-                        em_ea_addr(&em, &ea);
+                        em_ea_addr(&em, &ea, is_super);
                         em_mov_rr32(&em, XR_RDX, XR_RAX); /* save target in EDX */
                         em_push32_sp(&em, dec.cur_va, is_super);
                         em_store_mem(&em, XR_RBX, (int32_t)OFF_PC, XR_RDX, 4);
@@ -1408,7 +1548,7 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
                 jea_t ea;
                 if (dec_ea(&dec, mode, reg, 4, false, &ea) && ea.kind == 2 &&
                     (mode == 2 || mode == 5 || mode == 6 || (mode == 7 && reg <= 3))) {
-                    em_ea_addr(&em, &ea);
+                    em_ea_addr(&em, &ea, is_super);
                     em_mov_rr32(&em, XR_RDX, XR_RAX);
                     em_load_mem(&em, XR_RAX, XR_RBX, (int32_t)off_a(7), 4);
                     em_add_r32_imm(&em, XR_RAX, -4);
@@ -1483,6 +1623,40 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
                     em_store_mem(&em, XR_RBX, (int32_t)OFF_SR, XR_RCX, 2);
                     ok = true;
                 }
+            } else if ((op & 0xFFC0U) == 0x4C40U) { /* DIVU.L / DIVS.L (32-bit) */
+                uint16_t ext;
+                jea_t ea;
+                if (dec_fetch16(&dec, &ext) && !(ext & 0x0400U) &&
+                    dec_ea(&dec, mode, reg, 4, false, &ea) && ea.kind != 1) {
+                    bool is_signed = (ext & 0x0800U) != 0;
+                    int dq = (ext >> 12) & 7;
+                    int dr = ext & 7;
+                    em_read_ea(&em, &ea, XR_RCX, is_super);
+                    /* Div-by-zero bailout BEFORE committing EA or registers */
+                    em8(&em, 0x85); em8(&em, 0xC9); /* test ecx, ecx */
+                    em_add_bail(&em, em_jcc_rel32(&em, 0x84));
+                    em_load_d(&em, XR_RAX, dq, 4);
+                    if (is_signed) {
+                        /* Overflow bailout if dividend == INT32_MIN && divisor == -1 */
+                        em8(&em, 0x3D); em32(&em, 0x80000000U); /* cmp eax, 0x80000000 */
+                        uint32_t j_no_ovf = em_jcc_rel32(&em, 0x85);
+                        em8(&em, 0x83); em8(&em, 0xF9); em8(&em, 0xFF); /* cmp ecx, -1 */
+                        em_add_bail(&em, em_jcc_rel32(&em, 0x84));
+                        patch_rel32(&em, j_no_ovf, (uint32_t)em.pos);
+                    }
+                    em_commit_ea(&em, &ea);
+                    if (is_signed) {
+                        em8(&em, 0x99);             /* cdq */
+                        em8(&em, 0xF7); em8(&em, 0xF9); /* idiv ecx */
+                    } else {
+                        em8(&em, 0x31); em8(&em, 0xD2); /* xor edx, edx */
+                        em8(&em, 0xF7); em8(&em, 0xF1); /* div ecx */
+                    }
+                    if (dr != dq) em_store_d(&em, dr, XR_RDX, 4);
+                    em_store_d(&em, dq, XR_RAX, 4);
+                    em_ccr_nz(&em, 4);
+                    ok = true;
+                }
             } else if ((op & 0xFB80U) == 0x4880U && mode >= 2) { /* MOVEM.W / MOVEM.L */
                 int dir = (op >> 10) & 1; /* 0=reg->mem, 1=mem->reg */
                 int sz  = (op & 0x0040U) ? 4 : 2;
@@ -1536,7 +1710,7 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
                         jea_t ea;
                         if (dec_ea(&dec, mode, reg, sz, !dir, &ea) && ea.kind == 2) {
                             if (nregs > 0) {
-                                em_ea_addr(&em, &ea);
+                                em_ea_addr(&em, &ea, is_super);
                                 em_atc_lookup(&em, tot, !dir, is_super);
                                 int32_t off = 0;
                                 for (int i = 0; i < 16; i++) {
@@ -1563,7 +1737,7 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
                        (mode == 2 || mode == 5 || mode == 6 || (mode == 7 && reg <= 3))) { /* LEA */
                 jea_t ea;
                 if (dec_ea(&dec, mode, reg, 4, false, &ea)) {
-                    em_ea_addr(&em, &ea);
+                    em_ea_addr(&em, &ea, is_super);
                     em_store_mem(&em, XR_RBX, (int32_t)off_a(rhi), XR_RAX, 4);
                     ok = true;
                 }
@@ -1613,7 +1787,7 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
                                 em_mov_r32_imm(&em, XR_RAX, 0);
                                 em_store_d(&em, ea.reg, XR_RAX, sz);
                             } else {
-                                em_ea_addr(&em, &ea);
+                                em_ea_addr(&em, &ea, is_super);
                                 em_atc_lookup(&em, sz, true, is_super);
                                 em_mov_r32_imm(&em, XR_RCX, 0);
                                 em_store_mem(&em, XR_R10, 0, XR_RCX, sz);
@@ -1640,7 +1814,7 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
                                     em_ccr_nz(&em, sz);
                                 }
                             } else {
-                                em_ea_addr(&em, &ea);
+                                em_ea_addr(&em, &ea, is_super);
                                 em_atc_lookup(&em, sz, true, is_super);
                                 em_be_read_r10(&em, XR_RAX, sz);
                                 if (sub == 0x4) {
@@ -1740,7 +1914,7 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
                     if (ea.kind == 0) {
                         em_store_d(&em, ea.reg, XR_RDX, 1);
                     } else {
-                        em_ea_addr(&em, &ea);
+                        em_ea_addr(&em, &ea, is_super);
                         em_atc_lookup(&em, 1, true, is_super);
                         em_mov_rr32(&em, XR_RCX, XR_RDX);
                         em_be_write_r10_ecx(&em, 1);
@@ -1768,7 +1942,7 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
                             em_store_d(&em, ea.reg, XR_RAX, sz);
                             em_ccr_from_flags(&em, true, false);
                         } else {
-                            em_ea_addr(&em, &ea);
+                            em_ea_addr(&em, &ea, is_super);
                             em_atc_lookup(&em, sz, true, is_super);
                             em_be_read_r10(&em, XR_RAX, sz);
                             em_mov_r32_imm(&em, XR_RCX, q);
@@ -1882,7 +2056,7 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
                 } else if (ea.kind == 3) {
                     em_mov_r32_imm(&em, XR_RAX, ea.imm);
                 } else {
-                    em_ea_addr(&em, &ea);
+                    em_ea_addr(&em, &ea, is_super);
                     em_atc_lookup(&em, 1, bop != 0, is_super);
                     em_be_read_r10(&em, XR_RAX, 1);
                 }
@@ -1947,7 +2121,7 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
                         if (is_log) em_ccr_nz(&em, sz);
                         else em_ccr_from_flags(&em, true, false);
                     } else {
-                        em_ea_addr(&em, &ea);
+                        em_ea_addr(&em, &ea, is_super);
                         em_atc_lookup(&em, sz, true, is_super);
                         em_be_read_r10(&em, XR_RAX, sz);
                         em_mov_r32_imm(&em, XR_RCX, imm);
@@ -2002,7 +2176,7 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
                         em_ccr_from_flags(&em, true, false);
                         em_commit_ea(&em, &ea);
                     } else {
-                        em_ea_addr(&em, &ea);
+                        em_ea_addr(&em, &ea, is_super);
                         em_atc_lookup(&em, sz, true, is_super);
                         em_be_read_r10(&em, XR_RAX, sz);
                         em_load_d(&em, XR_RCX, rhi, sz);
@@ -2015,6 +2189,37 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
                     }
                     ok = true;
                 }
+            } else if ((opm == 4 || opm == 5 || opm == 6) && mode == 0) { /* ADDX / SUBX Dn, Dn */
+                int sz = 1 << (opm & 3);
+                em_load_d(&em, XR_RAX, rhi, sz);
+                em_load_d(&em, XR_RCX, reg, sz);
+                em_load_mem(&em, XR_R9, XR_RBX, (int32_t)OFF_SR, 2);
+                /* bt r9d, 4 -> CF = X */
+                em8(&em, 0x41); em8(&em, 0x0F); em8(&em, 0xBA); em8(&em, 0xE1); em8(&em, 4);
+                em_alu_rr(&em, is_add ? 2 : 3, sz, XR_RAX, XR_RCX); /* adc/sbb */
+                em_store_d(&em, rhi, XR_RAX, sz);
+                em8(&em, 0x0F); em8(&em, 0x92); em8(&em, 0xC0);             /* setc al */
+                em8(&em, 0x0F); em8(&em, 0x90); em8(&em, 0xC1);             /* seto cl */
+                em8(&em, 0x0F); em8(&em, 0x94); em8(&em, 0xC2);             /* setz dl */
+                em8(&em, 0x41); em8(&em, 0x0F); em8(&em, 0x98); em8(&em, 0xC0); /* sets r8b */
+                em8(&em, 0x0F); em8(&em, 0xB6); em8(&em, 0xC0);             /* movzx eax, al */
+                em8(&em, 0x0F); em8(&em, 0xB6); em8(&em, 0xC9);             /* movzx ecx, cl */
+                em8(&em, 0x0F); em8(&em, 0xB6); em8(&em, 0xD2);             /* movzx edx, dl */
+                em8(&em, 0x45); em8(&em, 0x0F); em8(&em, 0xB6); em8(&em, 0xC0); /* movzx r8d, r8b */
+                em_mov_rr32(&em, XR_R10, XR_RAX);
+                em8(&em, 0x41); em8(&em, 0xC1); em8(&em, 0xE2); em8(&em, 4); /* X = C << 4 */
+                em8(&em, 0x44); em8(&em, 0x09); em8(&em, 0xD0);             /* or eax, r10d */
+                em8(&em, 0xC1); em8(&em, 0xE1); em8(&em, 1);                /* V = cl << 1 */
+                em8(&em, 0x09); em8(&em, 0xC8);                             /* or eax, ecx */
+                em8(&em, 0xC1); em8(&em, 0xE2); em8(&em, 2);                /* Z = (dl << 2) & old_sr */
+                em8(&em, 0x44); em8(&em, 0x21); em8(&em, 0xCA);             /* and edx, r9d */
+                em8(&em, 0x09); em8(&em, 0xD0);                             /* or eax, edx */
+                em8(&em, 0x41); em8(&em, 0xC1); em8(&em, 0xE0); em8(&em, 3); /* N = r8b << 3 */
+                em8(&em, 0x44); em8(&em, 0x09); em8(&em, 0xC0);             /* or eax, r8d */
+                em8(&em, 0x41); em8(&em, 0x81); em8(&em, 0xE1); em32(&em, 0xFFE0U);
+                em8(&em, 0x41); em8(&em, 0x09); em8(&em, 0xC1);             /* or r9d, eax */
+                em_store_mem(&em, XR_RBX, (int32_t)OFF_SR, XR_R9, 2);
+                ok = true;
             }
         }
         /* 0x8 / 0xC: OR / AND / MULU.W / MULS.W / EXG */
@@ -2060,7 +2265,7 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
                         em_commit_ea(&em, &ea);
                         em_ccr_nz(&em, sz);
                     } else {
-                        em_ea_addr(&em, &ea);
+                        em_ea_addr(&em, &ea, is_super);
                         em_atc_lookup(&em, sz, true, is_super);
                         em_be_read_r10(&em, XR_RAX, sz);
                         em_load_d(&em, XR_RCX, rhi, sz);
@@ -2112,7 +2317,7 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
                         em_store_d(&em, ea.reg, XR_RAX, sz);
                         em_ccr_nz(&em, sz);
                     } else { /* EOR Dn, mem */
-                        em_ea_addr(&em, &ea);
+                        em_ea_addr(&em, &ea, is_super);
                         em_atc_lookup(&em, sz, true, is_super);
                         em_be_read_r10(&em, XR_RAX, sz);
                         em_load_d(&em, XR_RCX, rhi, sz);
@@ -2171,6 +2376,63 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
                     em8(&em, (uint8_t)cnt);
                     em_store_d(&em, reg, XR_RAX, sz);
                     em_ccr_from_flags(&em, true, !(kind == 0 && dir_left));
+                    ok = true;
+                }
+            }
+        }
+        /* 0xE: Dynamic register shifts LSL / LSR / ASR Dn, Dm (1 <= (Dm & 63) < bits; else bail/zero) */
+        else if (group == 0xE && (op & 0xF8C0U) != 0xE8C0U && (op & 0x00C0U) != 0x00C0U &&
+                 (op & 0x0020U)) {
+            int sz = 1 << ((op >> 6) & 3);
+            int kind = (op >> 3) & 3;
+            int dir_left = (op & 0x0100U) != 0;
+            if (kind == 1 || (kind == 0 && !dir_left)) {
+                uint8_t sh_ext = (kind == 0) ? 7 : (dir_left ? 4 : 5);
+                em_load_d(&em, XR_RCX, rhi, 4);
+                em8(&em, 0x83); em8(&em, 0xE1); em8(&em, 63); /* and ecx, 63 */
+                em8(&em, 0x83); em8(&em, 0xF9); em8(&em, (uint8_t)(sz * 8)); /* cmp ecx, bits */
+                em_add_bail(&em, em_jcc_rel32(&em, 0x83)); /* jae bail (edge C/X) */
+                em_load_d(&em, XR_RAX, reg, sz);
+                em8(&em, 0x85); em8(&em, 0xC9); /* test ecx, ecx */
+                uint32_t j_zero = em_jcc_rel32(&em, 0x84);
+                if (sz == 1) { em8(&em, 0xD2); }
+                else if (sz == 2) { em8(&em, 0x66); em8(&em, 0xD3); }
+                else { em8(&em, 0xD3); }
+                em8(&em, (uint8_t)(0xC0 | (sh_ext << 3) | XR_RAX));
+                em_store_d(&em, reg, XR_RAX, sz);
+                em_ccr_from_flags(&em, true, true);
+                uint32_t j_done = em_jmp_rel32(&em);
+                patch_rel32(&em, j_zero, (uint32_t)em.pos);
+                em_ccr_nz(&em, sz); /* count==0: N,Z from val, V=0, C=0, X preserved */
+                patch_rel32(&em, j_done, (uint32_t)em.pos);
+                ok = true;
+            }
+        }
+        /* 0xE9C0 / 0xEBC0: BFEXTU / BFEXTS on Dn with immediate offset+width and off+w <= 32 */
+        else if (((op & 0xFFC0U) == 0xE9C0U || (op & 0xFFC0U) == 0xEBC0U) && mode == 0) {
+            uint16_t ext;
+            if (dec_fetch16(&dec, &ext) && !(ext & 0x0800U) && !(ext & 0x0020U)) {
+                int is_signed = (op & 0x0200U) != 0;
+                int dst_r = (ext >> 12) & 7;
+                uint32_t off = (ext >> 6) & 31U;
+                uint32_t w = ext & 31U;
+                if (w == 0) w = 32U;
+                if (off + w <= 32U) {
+                    em_load_d(&em, XR_RAX, reg, 4);
+                    if (off > 0) {
+                        em8(&em, 0xC1); em8(&em, 0xE0); em8(&em, (uint8_t)off); /* shl eax, off */
+                    }
+                    if (32U - w > 0) {
+                        em8(&em, 0xC1);
+                        em8(&em, (uint8_t)(is_signed ? 0xF8 : 0xE8)); /* sar / shr eax, 32-w */
+                        em8(&em, (uint8_t)(32U - w));
+                    }
+                    em_store_d(&em, dst_r, XR_RAX, 4);
+                    /* 68060 sets N,Z from val << (32 - w) with zeroed low bits; BFEXTS sign-extended EAX already has identical N and Z */
+                    if (!is_signed && 32U - w > 0) {
+                        em8(&em, 0xC1); em8(&em, 0xE0); em8(&em, (uint8_t)(32U - w)); /* shl eax, 32-w */
+                    }
+                    em_ccr_nz(&em, 4);
                     ok = true;
                 }
             }
@@ -2258,14 +2520,14 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
                                     /* Convert to [rsp] BEFORE ATC lookup so bailout has x87 depth 0 */
                                     em_x87_fld_fp(&em, fdst);
                                     em_x87_rsp(&em, (fmt == 0) ? 0xDB : 0xD9, 3);
-                                    em_ea_addr(&em, &ea);
+                                    em_ea_addr(&em, &ea, is_super);
                                     em_atc_lookup(&em, 4, true, is_super);
                                     em8(&em, 0x8B); em8(&em, 0x0C); em8(&em, 0x24); /* mov ecx, [rsp] */
                                     em_be_write_r10_ecx(&em, 4);
                                 } else if (fmt == 5) {
                                     em_x87_fld_fp(&em, fdst);
                                     em_x87_rsp(&em, 0xDD, 3); /* fstp qword [rsp] */
-                                    em_ea_addr(&em, &ea);
+                                    em_ea_addr(&em, &ea, is_super);
                                     em_atc_lookup(&em, 8, true, is_super);
                                     /* Write BE high dword ([rsp+4]) to [r10+0], low ([rsp+0]) to [r10+4] */
                                     em8(&em, 0x8B); em8(&em, 0x4C); em8(&em, 0x24); em8(&em, 0x04);
@@ -2275,7 +2537,7 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
                                     em8(&em, 0x0F); em8(&em, 0xC9); /* bswap ecx */
                                     em_store_mem(&em, XR_R10, 4, XR_RCX, 4);
                                 } else { /* fmt == 2 (96-bit X) */
-                                    em_ea_addr(&em, &ea);
+                                    em_ea_addr(&em, &ea, is_super);
                                     em_atc_lookup(&em, 12, true, is_super);
                                     em_load_mem(&em, XR_RCX, XR_RBX, (int32_t)(off_fp(fdst) + 8U), 2);
                                     em8(&em, 0x66); em8(&em, 0xC1); em8(&em, 0xC1); em8(&em, 8);
@@ -2370,7 +2632,7 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
                                     int sz = (fmt == 2) ? 12 : (fmt == 5 ? 8 : (fmt == 4 ? 2 : (fmt == 6 ? 1 : 4)));
                                     jea_t ea;
                                     if (dec_ea(&dec, mode, reg, sz, false, &ea) && ea.kind == 2) {
-                                        em_ea_addr(&em, &ea);
+                                        em_ea_addr(&em, &ea, is_super);
                                         em_atc_lookup(&em, sz, false, is_super);
                                         if (fmt == 0 || fmt == 1) {
                                             em_be_read_r10(&em, XR_RAX, 4);
@@ -2485,7 +2747,16 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
         insn_count++;
     }
 
-    if (insn_count == 0 || em.overflow) return false;
+    if (insn_count == 0 || em.overflow) {
+        if (insn_count == 0 && !em.overflow) {
+            uint32_t set = slot_idx >> 2;
+            jit->bad_va[set] = va_start;
+            jit->bad_pa[set] = pa_start;
+            jit->bad_sup[set] = is_super;
+            jit->bad_valid[set] = 1U;
+        }
+        return false;
+    }
 
     if (!terminated) {
         if (em.chain_count < JIT_MAX_CHAINS) {
@@ -2561,6 +2832,16 @@ static bool jit_compile_block(m68060_cpu_t *cpu, uint32_t va_start, uint32_t pa_
     }
 
     if (em.overflow || start_pos + em.pos > jit->code_cap) return false;
+
+    /* Evict victim slot ONLY after compilation succeeded */
+    if (slot->valid) jit_slot_unlink(cpu, slot_idx);
+    {
+        uint32_t set = slot_idx >> 2;
+        if (jit->bad_valid[set] && jit->bad_va[set] == va_start &&
+            jit->bad_pa[set] == pa_start && jit->bad_sup[set] == is_super) {
+            jit->bad_valid[set] = 0U;
+        }
+    }
 
     /* Bulk-copy finished machine code from non-exec scratch buffer to RWX arena */
     uint8_t *dst = jit->code_buf + start_pos;
@@ -2667,6 +2948,7 @@ bool m68060_jit_init(m68060_cpu_t *cpu) {
     jit_fill_ff(jit->chain_in_head, sizeof(jit->chain_in_head));
     jit_fill_ff(jit->chain_in_prev, sizeof(jit->chain_in_prev));
     jit_fill_ff(jit->chain_in_next, sizeof(jit->chain_in_next));
+    jit_fill_ff(jit->xpage_pos, sizeof(jit->xpage_pos));
     jit->arena_base = base;
     jit->arena_size = chosen_total;
     jit->code_buf = base + hdr_sz;
@@ -2707,12 +2989,14 @@ void m68060_jit_flush(m68060_cpu_t *cpu) {
     jit_zero(jit->slots, sizeof(jit->slots));
     jit_zero(jit->way_rr, sizeof(jit->way_rr));
     jit_zero(jit->hot_cnt, sizeof(jit->hot_cnt));
+    jit_zero(jit->bad_valid, sizeof(jit->bad_valid));
     jit_fill_ff(jit->page_head, sizeof(jit->page_head));
     jit_fill_ff(jit->slot_next, sizeof(jit->slot_next));
     jit_fill_ff(jit->slot_prev, sizeof(jit->slot_prev));
     jit_fill_ff(jit->chain_in_head, sizeof(jit->chain_in_head));
     jit_fill_ff(jit->chain_in_prev, sizeof(jit->chain_in_prev));
     jit_fill_ff(jit->chain_in_next, sizeof(jit->chain_in_next));
+    jit_fill_ff(jit->xpage_pos, sizeof(jit->xpage_pos));
     jit_zero(jit->code_page_bitmap, sizeof(jit->code_page_bitmap));
     jit->code_pos = 0;
     jit->user_xpage_chains = 0;
@@ -2780,7 +3064,10 @@ void m68060_jit_on_write(m68060_cpu_t *cpu, uint32_t pa, uint32_t size) {
             idx = next;
         }
     }
-    if (invalidated) jit->stats.flushes++;
+    if (invalidated) {
+        jit_zero(jit->bad_valid, sizeof(jit->bad_valid));
+        jit->stats.flushes++;
+    }
 }
 
 void m68060_jit_invalidate_page(m68060_cpu_t *cpu, uint32_t pa) {
@@ -2788,6 +3075,7 @@ void m68060_jit_invalidate_page(m68060_cpu_t *cpu, uint32_t pa) {
     struct m68k_jit *jit = cpu->jit;
     uint32_t pg = pa >> 12;
     if (pg >= JIT_MAX_PAGES) return;
+    jit_zero(jit->bad_valid, sizeof(jit->bad_valid));
     if (!(jit->code_page_bitmap[pg >> 3] & (uint8_t)(1U << (pg & 7U)))) return;
     uint16_t idx = jit->page_head[pg];
     while (idx != JIT_NONE) {
@@ -2862,6 +3150,11 @@ uint64_t m68060_jit_exec_block(m68060_cpu_t *cpu, uint64_t max_insns) {
         }
     }
     if (!slot) {
+        if (jit->bad_valid[set] && jit->bad_va[set] == va &&
+            jit->bad_pa[set] == pa && jit->bad_sup[set] == sup) {
+            jit->last_slot_valid = 0;
+            return 0;
+        }
         if (jit->hot_thresh > 1U) {
             if (jit->hot_cnt[set] < 255U) jit->hot_cnt[set]++;
             if ((uint32_t)jit->hot_cnt[set] < jit->hot_thresh) {
@@ -2879,7 +3172,6 @@ uint64_t m68060_jit_exec_block(m68060_cpu_t *cpu, uint64_t max_insns) {
         }
         slot_idx = set * JIT_CACHE_WAYS + victim;
         slot = &jit->slots[set][victim];
-        if (slot->valid) jit_slot_unlink(cpu, slot_idx);
         if (!jit_compile_block(cpu, va, pa, ent->host_ptr, sup, slot_idx)) {
             jit->last_slot_valid = 0;
             return 0;

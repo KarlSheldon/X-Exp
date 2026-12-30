@@ -2613,7 +2613,7 @@ static int proc_demand_page(proc_t *p, uint32_t va, bool write) {
     if (pg >= K68_STACK_GROW_LIMIT && pg < K68_USER_STACK_TOP) {
         uint32_t nframe = mmu68_alloc_frame();
         if (!nframe) return -1;
-        return mmu68_map_user_page(p->urp, pg, nframe, true);
+        return mmu68_map_user_page_noflush(p->urp, pg, nframe, true);
     }
     /* Demand-zero anonymous VMA (deny PROT_NONE!) */
     vma_t *v = vma_find(p, va);
@@ -2621,9 +2621,9 @@ static int proc_demand_page(proc_t *p, uint32_t va, bool write) {
         uint32_t nframe = mmu68_alloc_frame();
         if (!nframe) return -1;
         if (v->flags & VMA_FLAG_SHARED) {
-            return mmu68_map_user_page_shared(p->urp, pg, nframe, (v->prot & L_PROT_WRITE) != 0);
+            return mmu68_map_user_page_shared_noflush(p->urp, pg, nframe, (v->prot & L_PROT_WRITE) != 0);
         }
-        return mmu68_map_user_page(p->urp, pg, nframe, (v->prot & L_PROT_WRITE) != 0);
+        return mmu68_map_user_page_noflush(p->urp, pg, nframe, (v->prot & L_PROT_WRITE) != 0);
     }
     return -1;
 }
@@ -3673,6 +3673,23 @@ static void proc_kill_other(int idx, int sig) {
     wake_parent_for_child(t, pi, false, false);
 }
 
+static int g_posix_in_ui_pump = 0;
+static uint64_t g_posix_last_ui_ms = 0;
+
+static void posix_pump_workbench_ui(bool force) {
+    if (g_posix_in_ui_pump) return;
+    uint64_t now = k68_now_ms();
+    if (!force && (now - g_posix_last_ui_ms) < 40ULL) return;
+    extern void wb_desktop_tick_bar(void);
+    g_posix_in_ui_pump = 1;
+    g_posix_last_ui_ms = now;
+    intuition_poll_input();
+    wb_desktop_tick_bar();
+    intuition_process_tick();
+    net_poll();
+    g_posix_in_ui_pump = 0;
+}
+
 /* Terminate current process/thread and choose next trapframe_t* (or NULL to return to shell) */
 static trapframe_t *proc_do_exit(int idx, int exit_code, int sig, bool exit_group) {
     proc_t *p = &g_procs[idx];
@@ -3738,9 +3755,7 @@ static trapframe_t *proc_do_exit(int idx, int exit_code, int sig, bool exit_grou
                 }
             }
             if (!any_live) break;
-            intuition_poll_input();
-            intuition_process_tick();
-            net_poll();
+            posix_pump_workbench_ui(true);
             k68_timer_tick();
         }
         g_cur_proc = -1;
@@ -3943,6 +3958,7 @@ trapframe_t *posix_timer_preempt_trap(trapframe_t *tf) {
         return NULL;
     }
     g_procs[ci].tf = *tf;
+    posix_pump_workbench_ui(false);
     int other = pick_runnable_other(ci);
     if (other >= 0) {
         switch_to_proc(other);
@@ -4076,9 +4092,9 @@ static int map_elf_segments_ex(proc_t *p, const char *path, const uint8_t *mem, 
             if (mmu68_translate_user(urp, va, false, &pa) != 0) {
                 pa = mmu68_alloc_frame();
                 if (!pa) { k68_free(io); return -ENOMEM; }
-                mmu68_map_user_page(urp, va, pa, true);
+                mmu68_map_user_page_noflush(urp, va, pa, true);
             } else {
-                mmu68_protect_user_page(urp, va, true);
+                mmu68_protect_user_page_noflush(urp, va, true);
             }
         }
 
@@ -4096,6 +4112,7 @@ static int map_elf_segments_ex(proc_t *p, const char *path, const uint8_t *mem, 
                 k68_free(io);
                 return -EFAULT;
             }
+            posix_pump_workbench_ui(false);
             rem -= rd; foff += rd; dst_va += rd;
         }
 
@@ -4104,12 +4121,13 @@ static int map_elf_segments_ex(proc_t *p, const char *path, const uint8_t *mem, 
         for (uint32_t va = pg_start; va < pg_end; va += PAGE_SZ) {
             vma_t *old = vma_find(p, va);
             bool keep_w = writable || (old && (old->prot & L_PROT_WRITE));
-            mmu68_protect_user_page(urp, va, keep_w);
+            mmu68_protect_user_page_noflush(urp, va, keep_w);
         }
         vma_add(p, pg_start, pg_end, seg_prot, 0, ph->p_offset, -1);
         if (pg_end > max_va) max_va = pg_end;
     }
 
+    if (urp == mmu68_current_urp()) mmu68_flush_all();
     k68_free(io);
     if (out_max_va) *out_max_va = max_va;
     if (out_phdr_va) *out_phdr_va = phdr_va;
@@ -4124,8 +4142,9 @@ static int build_user_stack(proc_t *p, uint32_t urp, const char *execfn,
     for (uint32_t va = st_lo; va < K68_USER_STACK_TOP; va += PAGE_SZ) {
         uint32_t pa = mmu68_alloc_frame();
         if (!pa) return -ENOMEM;
-        mmu68_map_user_page(urp, va, pa, true);
+        mmu68_map_user_page_noflush(urp, va, pa, true);
     }
+    if (urp == mmu68_current_urp()) mmu68_flush_all();
     vma_add(p, K68_STACK_GROW_LIMIT, K68_USER_STACK_TOP, L_PROT_READ | L_PROT_WRITE, VMA_FLAG_ANON, 0, -1);
 
     if (envc > 128) envc = 128;
@@ -4791,8 +4810,9 @@ static int do_mmap_common(proc_t *p, uint32_t addr, uint32_t len, uint32_t prot,
 
     if ((eager || mapped_memfd_shm) && !writable) {
         for (uint32_t va = base; va < base + plen; va += PAGE_SZ) {
-            mmu68_protect_user_page_prot(p->urp, va, readable, false);
+            mmu68_protect_user_page_prot_noflush(p->urp, va, readable, false);
         }
+        if (p->urp == mmu68_current_urp()) mmu68_flush_all();
     }
     uint8_t vfl = (is_anon ? VMA_FLAG_ANON : 0U) | (is_shared ? VMA_FLAG_SHARED : 0U);
     vma_add(p, base, base + plen, (uint8_t)(prot & 7U), vfl, (uint32_t)off, smap_id);
@@ -5739,7 +5759,7 @@ static trapframe_t *cooperative_io_block(int ci, int wait_kind, int pipe_idx) {
     proc_t *p = &g_procs[ci];
     int other = pick_runnable_other(ci);
     while (other < 0 && has_timed_sleeper_other(ci)) {
-        net_poll();
+        posix_pump_workbench_ui(false);
         check_timers_and_sleepers();
         if (proc_has_unmasked_pending(p)) return NULL;
         other = pick_runnable_other(ci);
@@ -5757,7 +5777,7 @@ static trapframe_t *cooperative_io_block(int ci, int wait_kind, int pipe_idx) {
 
 static bool single_proc_sleep_until(proc_t *p, uint64_t deadline_ms) {
     while (k68_now_ms() < deadline_ms) {
-        net_poll();
+        posix_pump_workbench_ui(false);
         check_timers_and_sleepers();
         if (proc_has_unmasked_pending(p)) return true;
         if (pick_runnable_other((int)(p - g_procs)) >= 0) break;
@@ -7599,14 +7619,18 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             if (nend > oend) {
                 for (uint32_t va = oend; va < nend; va += PAGE_SZ) {
                     uint32_t pa = mmu68_alloc_frame();
-                    if (!pa) { res = (int32_t)p->brk_cur; goto out_res; }
-                    mmu68_map_user_page(p->urp, va, pa, true);
+                    if (!pa) {
+                        if (p->urp == mmu68_current_urp()) mmu68_flush_all();
+                        res = (int32_t)p->brk_cur; goto out_res;
+                    }
+                    mmu68_map_user_page_noflush(p->urp, va, pa, true);
                 }
                 vma_add(p, oend, nend, L_PROT_READ | L_PROT_WRITE, VMA_FLAG_ANON, 0, -1);
             } else if (nend < oend) {
                 for (uint32_t va = nend; va < oend; va += PAGE_SZ) {
-                    mmu68_unmap_user_page(p->urp, va);
+                    mmu68_unmap_user_page_noflush(p->urp, va);
                 }
+                if (p->urp == mmu68_current_urp()) mmu68_flush_all();
                 vma_remove_range(p, nend, oend);
             }
             p->brk_cur = d1;
@@ -7646,11 +7670,14 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             bool rd = (prot & L_PROT_READ) != 0 || (prot & L_PROT_EXEC) != 0;
             bool wr = (prot & L_PROT_WRITE) != 0;
             vma_set_prot(p, s, e, prot);
+            bool touched = false;
             for (uint32_t va = s; va < e; va += PAGE_SZ) {
                 if (mmu68_translate_pa(p->urp, va) != 0) {
-                    mmu68_protect_user_page_prot(p->urp, va, rd, wr);
+                    mmu68_protect_user_page_prot_noflush(p->urp, va, rd, wr);
+                    touched = true;
                 }
             }
+            if (touched && p->urp == mmu68_current_urp()) mmu68_flush_all();
             res = 0; break;
         }
         case SYS_MREMAP: {
@@ -7662,7 +7689,8 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             uint8_t oflags = ov ? ov->flags : VMA_FLAG_ANON;
             if (new_sz <= old_sz && !(mflags & L_MREMAP_FIXED)) {
                 for (uint32_t va = old_a + new_sz; va < old_a + old_sz; va += PAGE_SZ)
-                    mmu68_unmap_user_page(p->urp, va);
+                    mmu68_unmap_user_page_noflush(p->urp, va);
+                if (p->urp == mmu68_current_urp()) mmu68_flush_all();
                 vma_remove_range(p, old_a + new_sz, old_a + old_sz);
                 res = (int32_t)old_a;
                 break;
@@ -7682,23 +7710,27 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 uint32_t dpa = mmu68_translate_pa(p->urp, (uint32_t)na + off);
                 if (!dpa) {
                     dpa = mmu68_alloc_frame();
-                    if (!dpa) { res = -ENOMEM; goto out_res; }
-                    if (oflags & VMA_FLAG_SHARED) mmu68_map_user_page_shared(p->urp, (uint32_t)na + off, dpa, true);
-                    else mmu68_map_user_page(p->urp, (uint32_t)na + off, dpa, true);
+                    if (!dpa) {
+                        if (p->urp == mmu68_current_urp()) mmu68_flush_all();
+                        res = -ENOMEM; goto out_res;
+                    }
+                    if (oflags & VMA_FLAG_SHARED) mmu68_map_user_page_shared_noflush(p->urp, (uint32_t)na + off, dpa, true);
+                    else mmu68_map_user_page_noflush(p->urp, (uint32_t)na + off, dpa, true);
                 }
                 k68_memcpy(k68_phys_to_kva(dpa), k68_phys_to_kva(spa), PAGE_SZ);
             }
-            for (uint32_t off = 0; off < old_sz; off += PAGE_SZ) mmu68_unmap_user_page(p->urp, old_a + off);
+            for (uint32_t off = 0; off < old_sz; off += PAGE_SZ) mmu68_unmap_user_page_noflush(p->urp, old_a + off);
             vma_remove_range(p, old_a, old_a + old_sz);
             if (oprot != (L_PROT_READ | L_PROT_WRITE)) {
                 bool rd = (oprot & L_PROT_READ) != 0 || (oprot & L_PROT_EXEC) != 0;
                 bool wr = (oprot & L_PROT_WRITE) != 0;
                 for (uint32_t off = 0; off < new_sz; off += PAGE_SZ) {
                     if (mmu68_translate_pa(p->urp, (uint32_t)na + off) != 0)
-                        mmu68_protect_user_page_prot(p->urp, (uint32_t)na + off, rd, wr);
+                        mmu68_protect_user_page_prot_noflush(p->urp, (uint32_t)na + off, rd, wr);
                 }
                 vma_set_prot(p, (uint32_t)na, (uint32_t)na + new_sz, oprot);
             }
+            if (p->urp == mmu68_current_urp()) mmu68_flush_all();
             res = na;
             break;
         }
@@ -7706,12 +7738,15 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             if (d1 & 0xFFFU) { res = -EINVAL; break; }
             if (d3 == L_MADV_DONTNEED && d2 > 0) {
                 uint32_t s = d1, e = PAGE_ALIGN_UP(d1 + d2);
+                bool touched = false;
                 for (uint32_t va = s; va < e; va += PAGE_SZ) {
                     vma_t *v = vma_find(p, va);
                     if (v && (v->flags & VMA_FLAG_ANON) && !(v->flags & VMA_FLAG_SHARED)) {
-                        mmu68_unmap_user_page(p->urp, va);
+                        mmu68_unmap_user_page_noflush(p->urp, va);
+                        touched = true;
                     }
                 }
+                if (touched && p->urp == mmu68_current_urp()) mmu68_flush_all();
             }
             res = 0; break;
         }
@@ -11330,22 +11365,13 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                 gfx_present();
                 res = 0;
             } else if (d1 == 9) {
-                static int g_in_ui_pump = 0;
                 int slot = (int)d2;
                 if (slot < 0 || slot >= MAX_EXT_WINS || !g_ext_wins[slot].used) { res = -EBADF; break; }
                 wb_ext_win_t *ew = &g_ext_wins[slot];
                 if (!d3) { res = -EINVAL; break; }
                 uint64_t t0 = k68_now_ms();
                 do {
-                    if (!g_in_ui_pump) {
-                        extern void wb_desktop_tick_bar(void);
-                        g_in_ui_pump = 1;
-                        intuition_poll_input();
-                        wb_desktop_tick_bar();
-                        intuition_process_tick();
-                        net_poll();
-                        g_in_ui_pump = 0;
-                    }
+                    posix_pump_workbench_ui(true);
                     if (!ew->used) { res = -EBADF; break; }
                     if (ew->ev_cnt > 0) break;
                     int other = pick_runnable_other(ci);
@@ -12376,22 +12402,13 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
                     if (res > 0 && u_copy_to(p, d3, kp, (uint32_t)res * 88U) != 0) res = -EFAULT;
                     exec_free_vec(kp);
                 } else if (subop == 7) { /* AMIGA_GFX_SCR_POLL_EVENT: d3=out_ev*, d4=handle, d5=wait_ms */
-                    static int g_in_scr_pump = 0;
                     if (!d3) { res = -EINVAL; break; }
                     ext_wb_ev_t ev;
                     k68_memset(&ev, 0, sizeof(ev));
                     uint64_t t0 = k68_now_ms();
                     int rc = 0;
                     do {
-                        if (!g_in_scr_pump) {
-                            extern void wb_desktop_tick_bar(void);
-                            g_in_scr_pump = 1;
-                            intuition_poll_input();
-                            wb_desktop_tick_bar();
-                            intuition_process_tick();
-                            net_poll();
-                            g_in_scr_pump = 0;
-                        }
+                        posix_pump_workbench_ui(true);
                         rc = gfx_scene_ctl(7, (uint32_t)(uintptr_t)&ev, d4, 0);
                         if (rc != 0) break;
                         int other = pick_runnable_other(ci);

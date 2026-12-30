@@ -158,6 +158,7 @@ static char g_modal_input[PYIDE_MAX_PATH] = "";
 static char g_modal_title[64] = "";
 
 /* Async script runner */
+static int   g_win = -1;
 static pid_t g_run_pid = -1;
 static int   g_run_fd = -1;
 static size_t g_run_pos = 0;
@@ -315,6 +316,91 @@ static const char *find_python_bin(void) {
 
 static int run_cmd_capture(const char *cmd, char *out, size_t cap, int *exit_rc) {
     if (out && cap > 0) out[0] = '\0';
+    if (g_win >= 0) {
+        int pfd[2];
+        if (pipe(pfd) != 0) {
+            if (out && cap > 0) snprintf(out, cap, "pipe() failed: %s\n", strerror(errno));
+            if (exit_rc) *exit_rc = -1;
+            return -1;
+        }
+        pid_t pid = fork();
+        if (pid < 0) {
+            close(pfd[0]); close(pfd[1]);
+            if (out && cap > 0) snprintf(out, cap, "fork() failed: %s\n", strerror(errno));
+            if (exit_rc) *exit_rc = -1;
+            return -1;
+        }
+        if (pid == 0) {
+            (void)setpgid(0, 0);
+            close(pfd[0]);
+            dup2(pfd[1], STDOUT_FILENO);
+            dup2(pfd[1], STDERR_FILENO);
+            close(pfd[1]);
+            int devnull = open("/dev/null", O_RDONLY);
+            if (devnull >= 0) { dup2(devnull, STDIN_FILENO); close(devnull); }
+            execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+            _exit(127);
+        }
+        close(pfd[1]);
+        int fl = fcntl(pfd[0], F_GETFL, 0);
+        if (fl >= 0) (void)fcntl(pfd[0], F_SETFL, fl | O_NONBLOCK);
+        size_t pos = 0;
+        int st = 0, reaped = 0, eof = 0;
+        char buf[512];
+        while (!reaped || !eof) {
+            if (!eof) {
+                for (int t = 0; t < 8; t++) {
+                    ssize_t n = read(pfd[0], buf, sizeof(buf));
+                    if (n > 0) {
+                        if (out && pos + 1 < cap) {
+                            size_t room = cap - 1 - pos;
+                            size_t take = (size_t)n < room ? (size_t)n : room;
+                            memcpy(out + pos, buf, take);
+                            pos += take;
+                            out[pos] = '\0';
+                        }
+                    } else if (n == 0) {
+                        eof = 1;
+                        break;
+                    } else {
+                        if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+                        eof = 1;
+                        break;
+                    }
+                }
+            }
+            if (!reaped) {
+                pid_t w = waitpid(pid, &st, WNOHANG);
+                if (w == pid || (w < 0 && errno == ECHILD)) {
+                    reaped = 1;
+                    continue;
+                }
+            }
+            if (!reaped || !eof) {
+                amiga_wb_event_t ev;
+                if (amiga_wb_win_poll_event(g_win, &ev, 20) > 0 && ev.type == AMIGA_WB_EV_CLOSE) {
+                    (void)kill(-pid, SIGTERM);
+                    (void)kill(pid, SIGTERM);
+                    for (int i = 0; i < 4; i++) {
+                        if (waitpid(pid, &st, WNOHANG) > 0) { reaped = 1; break; }
+                        usleep(10000);
+                    }
+                    if (!reaped) {
+                        (void)kill(-pid, SIGKILL);
+                        (void)kill(pid, SIGKILL);
+                        (void)waitpid(pid, &st, 0);
+                        reaped = 1;
+                    }
+                    eof = 1;
+                }
+            }
+        }
+        close(pfd[0]);
+        if (out && cap > 0) out[pos] = '\0';
+        int rc = WIFEXITED(st) ? WEXITSTATUS(st) : st;
+        if (exit_rc) *exit_rc = rc;
+        return rc;
+    }
     FILE *fp = popen(cmd, "r");
     if (!fp) {
         if (out && cap > 0) snprintf(out, cap, "Failed to run: %s (%s)\n", cmd, strerror(errno));
@@ -629,12 +715,10 @@ static void start_python_async(const char *mode_flag) {
     const char *lbl = (mode_flag && strcmp(mode_flag, "check") == 0) ? "Check" :
                       (mode_flag && strcmp(mode_flag, "profile") == 0) ? "Profile" : "Run";
     char cmd[512];
-    if (mode_flag && strcmp(mode_flag, "check") == 0) {
-        snprintf(cmd, sizeof(cmd), "%s -S -m py_compile '%s'", py, g_run_tmp);
-    } else if (mode_flag && strcmp(mode_flag, "profile") == 0) {
-        snprintf(cmd, sizeof(cmd), "%s -S -m cProfile -s cumtime '%s' | head -n 40", py, g_run_tmp);
-    } else {
-        snprintf(cmd, sizeof(cmd), "%s -u '%s'", py, g_run_tmp);
+    int is_check = (mode_flag && strcmp(mode_flag, "check") == 0);
+    int is_profile = (mode_flag && strcmp(mode_flag, "profile") == 0);
+    if (is_profile) {
+        snprintf(cmd, sizeof(cmd), "%s -B -S -m cProfile -s cumtime '%s' | head -n 40", py, g_run_tmp);
     }
 
     pid_t pid = fork();
@@ -653,7 +737,13 @@ static void start_python_async(const char *mode_flag) {
         close(pfd[1]);
         int devnull = open("/dev/null", O_RDONLY);
         if (devnull >= 0) { dup2(devnull, STDIN_FILENO); close(devnull); }
-        execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+        if (is_check) {
+            execl(py, py, "-B", "-S", "-m", "py_compile", g_run_tmp, (char *)NULL);
+        } else if (is_profile) {
+            execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+        } else {
+            execl(py, py, "-B", "-u", g_run_tmp, (char *)NULL);
+        }
         _exit(127);
     }
     close(pfd[1]);
@@ -775,7 +865,7 @@ static void repl_eval(const char *expr) {
     shell_escape_single(expr, esc_expr, sizeof(esc_expr));
     char cmd[1400];
     snprintf(cmd, sizeof(cmd),
-        "%s -c \"import os,code,sys\n"
+        "%s -B -c \"import os,code,sys\n"
         "p='%s'\n"
         "src=%s\n"
         "ns={'__name__':'__repl__'}\n"
@@ -805,7 +895,7 @@ static void help_run_pydoc(const char *topic) {
     char esc[256];
     shell_escape_single(topic, esc, sizeof(esc));
     char cmd[512];
-    snprintf(cmd, sizeof(cmd), "PAGER=cat %s -m pydoc %s 2>&1 | head -n 180", find_python_bin(), esc);
+    snprintf(cmd, sizeof(cmd), "PAGER=cat %s -B -m pydoc %s 2>&1 | head -n 180", find_python_bin(), esc);
     int rc = 0;
     run_cmd_capture(cmd, g_help_custom, sizeof(g_help_custom), &rc);
     g_help_use_custom = 1;
@@ -924,7 +1014,7 @@ static void github_query_api(const char *slug) {
     shell_escape_single(slug, esc, sizeof(esc));
     char cmd[1024];
     snprintf(cmd, sizeof(cmd),
-        "%s -c \"import json, urllib.request\n"
+        "%s -B -c \"import json, urllib.request\n"
         "url='https://api.github.com/repos/' + %s\n"
         "req=urllib.request.Request(url, headers={'User-Agent':'AmI-x64-PyIDE/1.0'})\n"
         "with urllib.request.urlopen(req, timeout=15) as r:\n"
@@ -1539,6 +1629,7 @@ int main(int argc, char **argv) {
         free(g_fb);
         return 1;
     }
+    g_win = win;
     setup_chrome(win);
 
     char rx_name[32];
@@ -1713,7 +1804,7 @@ int main(int argc, char **argv) {
                     int tw = (int)strlen(g_view_names[i]) * PY_CW + 24;
                     if (ev.x >= tx && ev.x < tx + tw) {
                         g_view = (py_view_t)i;
-                        if (g_view == VIEW_PIP && !strstr(g_pip_text, "pip")) pip_refresh_list();
+                        if (g_view == VIEW_PIP && !strstr(g_pip_text, "Wheelhouse") && !strstr(g_pip_text, "pip")) pip_load_manifest();
                         if (g_view == VIEW_GIT && strcmp(g_git_branch, "(not loaded)") == 0) git_run_op("status", NULL);
                         break;
                     }
@@ -1976,6 +2067,7 @@ int main(int argc, char **argv) {
 
     stop_running();
     if (rx_h >= 0) amiga_rexx_port_close(rx_h);
+    g_win = -1;
     amiga_wb_win_close(win);
     free(g_fb);
     return 0;

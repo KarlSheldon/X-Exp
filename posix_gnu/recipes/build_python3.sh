@@ -695,6 +695,10 @@ PYEOF
     # Write a concise installed wheels manifest for PyIDE Help & Pip tab
     ls -1 "${wheel_dir}"/*.whl | xargs -n1 basename > "${SYSROOT}/usr/share/python-wheels/MANIFEST.txt"
     echo "[DONE] Installed $(wc -l < "${SYSROOT}/usr/share/python-wheels/MANIFEST.txt") wheels into ${site_dir} and ${wheel_dir}"
+    # Avoid importing _distutils_hack on every Python startup unless opted in
+    if [ -f "${site_dir}/distutils-precedence.pth" ]; then
+        sed -i "s/'local'/'stdlib'/" "${site_dir}/distutils-precedence.pth" || true
+    fi
     precompile_pyc
 }
 

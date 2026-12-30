@@ -2330,12 +2330,12 @@ void m68060_boot_and_run(const BootInfo *bi) {
             (unsigned long)(pv_hmem_free_bytes(&g_hmem) >> 20), pv_hmem_bank_count(&g_hmem),
             PV_HMEM_WIN_BYTES >> 20, PV_HMEM_WIN_BASE_ADDR);
     if (m68060_jit_init(&g_cpu)) {
-        uint32_t thresh = pv_is_qemu_tcg() ? 16U : 8U;
+        uint32_t thresh = pv_is_qemu_tcg() ? 6U : 4U;
         m68060_jit_set_threshold(&g_cpu, thresh);
         m68k_jit_stats_t js;
         m68060_jit_get_stats(&g_cpu, &js);
         kprintf("[68060-JIT] x86_64 dynamic recompiler online (%lu KiB RWX arena, 4-way 32K cache, hot_thresh=%u%s)\n",
-                (unsigned long)(js.code_bytes_cap / 1024ULL), thresh, thresh == 16U ? " [TCG]" : "");
+                (unsigned long)(js.code_bytes_cap / 1024ULL), thresh, thresh == 6U ? " [TCG]" : "");
     }
     kprintf("[68060] Cold boot! PCR=0x%08x SSP=0x%08x PC=0x%08x\n",
             g_cpu.pcr, g_cpu.a[7], g_cpu.pc);

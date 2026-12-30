@@ -600,7 +600,6 @@ k68_enable_mmu_asm:
 k68_set_urp_asm:
     move.l  4(%sp), %d0
     movec   %d0, %urp
-    pflusha
     rts
 
 .global k68_enter_user_mode
@@ -629,6 +628,12 @@ k68_restore_fpu:
 .global k68_pflusha_asm
 k68_pflusha_asm:
     pflusha
+    rts
+
+.global k68_pflush_page_asm
+k68_pflush_page_asm:
+    movea.l 4(%sp), %a0
+    pflush  (%a0)
     rts
 
 /* Clean-room bsdsocket.library v4.307 LVO Trampolines (AmiTCP/Roadshow offsets) */

@@ -172,6 +172,7 @@ static char g_git_branch[64] = "(not loaded)";
 static char g_git_text[RUSTIDE_MAX_OUTPUT];
 static int  g_git_scroll = 0;
 
+static int    g_win = -1;
 static pid_t  g_run_pid = -1;
 static int    g_run_fd = -1;
 static size_t g_run_pos = 0;
@@ -484,6 +485,84 @@ static void add_sample_tabs(void) {
 static int run_capture(const char *cmd, char *out, size_t cap) {
     if (!out || cap == 0) return -1;
     out[0] = '\0';
+    if (g_win >= 0) {
+        int pfd[2];
+        if (pipe(pfd) != 0) { snprintf(out, cap, "pipe failed: %s\n", strerror(errno)); return -1; }
+        pid_t pid = fork();
+        if (pid < 0) {
+            close(pfd[0]); close(pfd[1]);
+            snprintf(out, cap, "fork failed: %s\n", strerror(errno));
+            return -1;
+        }
+        if (pid == 0) {
+            (void)setpgid(0, 0);
+            close(pfd[0]);
+            dup2(pfd[1], STDOUT_FILENO);
+            dup2(pfd[1], STDERR_FILENO);
+            close(pfd[1]);
+            int devnull = open("/dev/null", O_RDONLY);
+            if (devnull >= 0) { dup2(devnull, STDIN_FILENO); close(devnull); }
+            execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+            _exit(127);
+        }
+        close(pfd[1]);
+        int fl = fcntl(pfd[0], F_GETFL, 0);
+        if (fl >= 0) (void)fcntl(pfd[0], F_SETFL, fl | O_NONBLOCK);
+        size_t pos = 0;
+        int st = 0, reaped = 0, eof = 0;
+        char buf[512];
+        while (!reaped || !eof) {
+            if (!eof) {
+                for (int t = 0; t < 8; t++) {
+                    ssize_t n = read(pfd[0], buf, sizeof(buf));
+                    if (n > 0) {
+                        if (pos + 2 < cap) {
+                            size_t room = cap - 1 - pos;
+                            size_t take = (size_t)n < room ? (size_t)n : room;
+                            memcpy(out + pos, buf, take);
+                            pos += take;
+                            out[pos] = '\0';
+                        }
+                    } else if (n == 0) {
+                        eof = 1;
+                        break;
+                    } else {
+                        if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+                        eof = 1;
+                        break;
+                    }
+                }
+            }
+            if (!reaped) {
+                pid_t w = waitpid(pid, &st, WNOHANG);
+                if (w == pid || (w < 0 && errno == ECHILD)) {
+                    reaped = 1;
+                    continue;
+                }
+            }
+            if (!reaped || !eof) {
+                amiga_wb_event_t ev;
+                if (amiga_wb_win_poll_event(g_win, &ev, 20) > 0 && ev.type == AMIGA_WB_EV_CLOSE) {
+                    (void)kill(-pid, SIGTERM);
+                    (void)kill(pid, SIGTERM);
+                    for (int i = 0; i < 4; i++) {
+                        if (waitpid(pid, &st, WNOHANG) > 0) { reaped = 1; break; }
+                        usleep(10000);
+                    }
+                    if (!reaped) {
+                        (void)kill(-pid, SIGKILL);
+                        (void)kill(pid, SIGKILL);
+                        (void)waitpid(pid, &st, 0);
+                        reaped = 1;
+                    }
+                    eof = 1;
+                }
+            }
+        }
+        close(pfd[0]);
+        out[pos] = '\0';
+        return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+    }
     FILE *fp = popen(cmd, "r");
     if (!fp) { snprintf(out, cap, "popen failed: %s\n", strerror(errno)); return -1; }
     size_t pos = 0;
@@ -592,16 +671,13 @@ static void start_rust_async(const char *mode) {
     char cmd[1024];
     char out_bin[320];
     snprintf(out_bin, sizeof(out_bin), "/tmp/rustide_out_%d", g_cur_tab);
+    int is_check = (strcmp(mode, "check") == 0);
+    int is_build = (strcmp(mode, "build") == 0);
+    int is_release = (strcmp(mode, "release") == 0);
 
-    if (strcmp(mode, "check") == 0) {
-        snprintf(cmd, sizeof(cmd), "/usr/bin/rustc --emit=check '%s'", src_path);
-    } else if (strcmp(mode, "build") == 0) {
-        snprintf(cmd, sizeof(cmd), "/usr/bin/rustc -o '%s' '%s'", out_bin, src_path);
-    } else if (strcmp(mode, "release") == 0) {
-        snprintf(cmd, sizeof(cmd), "/usr/bin/rustc -O -o '%s' '%s'", out_bin, src_path);
-    } else if (strcmp(mode, "test") == 0) {
+    if (strcmp(mode, "test") == 0) {
         snprintf(cmd, sizeof(cmd), "/usr/bin/rustc --test -o '%s_test' '%s' && '%s_test'", out_bin, src_path, out_bin);
-    } else {
+    } else if (!is_check && !is_build && !is_release) {
         mode = "run";
         snprintf(cmd, sizeof(cmd), "/usr/bin/rustc -o '%s' '%s' && '%s'", out_bin, src_path, out_bin);
     }
@@ -629,7 +705,15 @@ static void start_rust_async(const char *mode) {
         close(pfd[1]);
         int devnull = open("/dev/null", O_RDONLY);
         if (devnull >= 0) { dup2(devnull, STDIN_FILENO); close(devnull); }
-        execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+        if (is_check) {
+            execl("/usr/bin/rustc", "rustc", "--emit=check", src_path, (char *)NULL);
+        } else if (is_build) {
+            execl("/usr/bin/rustc", "rustc", "-o", out_bin, src_path, (char *)NULL);
+        } else if (is_release) {
+            execl("/usr/bin/rustc", "rustc", "-O", "-o", out_bin, src_path, (char *)NULL);
+        } else {
+            execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+        }
         _exit(127);
     }
     close(pfd[1]);
@@ -705,6 +789,47 @@ static int poll_rust_proc(void) {
         }
     }
     return changed;
+}
+
+static void cargo_load_manifest(void) {
+    FILE *fp = fopen("/usr/lib/rust/crates/crates_manifest.txt", "rb");
+    if (!fp) fp = fopen("/sys/usr/lib/rust/crates/crates_manifest.txt", "rb");
+    if (fp) {
+        char raw[RUSTIDE_MAX_OUTPUT - 256];
+        size_t n = fread(raw, 1, sizeof(raw) - 1, fp);
+        fclose(fp);
+        raw[n] = '\0';
+        size_t pos = (size_t)snprintf(g_cargo_text, sizeof(g_cargo_text),
+                                      "Bundled Offline Crates (/usr/lib/rust/crates/):\n"
+                                      "===============================================\n");
+        char *line = raw;
+        while (*line && pos + 8 < sizeof(g_cargo_text)) {
+            char *nl = strchr(line, '\n');
+            if (nl) *nl = '\0';
+            if (line[0] && line[0] != '#') {
+                char *v = strchr(line, '|');
+                char *cat = v ? strchr(v + 1, '|') : NULL;
+                char *desc = cat ? strchr(cat + 1, '|') : NULL;
+                if (v && cat && desc) {
+                    *v = '\0'; *cat = '\0'; *desc = '\0';
+                    pos += (size_t)snprintf(g_cargo_text + pos, sizeof(g_cargo_text) - pos,
+                                            "  %-12s %-14s [%-6s] %s\n", line, v + 1, cat + 1, desc + 1);
+                } else {
+                    pos += (size_t)snprintf(g_cargo_text + pos, sizeof(g_cargo_text) - pos, "  %s\n", line);
+                }
+            }
+            if (!nl) break;
+            line = nl + 1;
+        }
+    } else {
+        snprintf(g_cargo_text, sizeof(g_cargo_text),
+                 "Bundled Offline Crates (/usr/lib/rust/crates/):\n"
+                 "  std 1.78.0-amix64 | arexx 1.0.0 | amiga 1.0.0\n"
+                 "  amiga_sys 1.0.0 | amiga_gfx 1.0.0 | amiga_sound 1.0.0\n"
+                 "  serde_json 1.0.120 | rand 0.8.5 | sha2 0.10.8\n"
+                 "  crc32 1.2.0 | regex 1.10.6 | chrono 0.4.38 | flate2 1.0.30 | clap 4.5.9\n");
+    }
+    g_cargo_scroll = 0;
 }
 
 static void cargo_refresh_crates(void) {
@@ -1186,7 +1311,7 @@ int main(int argc, char **argv) {
     add_sample_tabs();
     if (open_path) (void)open_file_into_tab(open_path, 1);
     strcpy(g_output, "AmI x64 RustIDE 1.0 Ready — Press F5 to Run, F6 to Check, F8 to Test, F1 for Help.\n");
-    cargo_refresh_crates();
+    cargo_load_manifest();
     strcpy(g_git_text, "Click 'Status' to inspect the current Git repository.\n");
 
     if (rexx_cmd) {
@@ -1208,6 +1333,7 @@ int main(int argc, char **argv) {
     if (ensure_fb(RS_INIT_W, RS_INIT_H - RS_CHROME_H) != 0) return 1;
     int win = amiga_wb_win_open("AmI x64 RustIDE 1.0 - Rust 2021 IDE", RS_INIT_W, RS_INIT_H, AMIGA_WB_WIN_MENU);
     if (win < 0) { free(g_fb); return 1; }
+    g_win = win;
     setup_chrome(win);
 
     char rx_name[32];
@@ -1546,6 +1672,7 @@ int main(int argc, char **argv) {
 
     stop_running();
     if (rx_h >= 0) amiga_rexx_port_close(rx_h);
+    g_win = -1;
     amiga_wb_win_close(win);
     free(g_fb);
     return 0;

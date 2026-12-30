@@ -263,6 +263,7 @@ ULONG exec_sum_library(struct Library *lib);
 APTR exec_raw_do_fmt(const char *fmt, APTR dataStream, APTR putChProc, APTR putChData);
 extern struct ExecBase *g_sysbase;
 extern void k68_pflusha_asm(void);
+extern void k68_pflush_page_asm(uint32_t va);
 
 /* dos.library v47.3 reusable pattern & ReadArgs engines (reused by Phase 5 shell) */
 void dos_lib_init(void);
@@ -343,7 +344,9 @@ void     mmu68_unmap_user_page_noflush(uint32_t urp, uint32_t va);
 uint32_t mmu68_translate_pa(uint32_t urp, uint32_t va);
 void     mmu68_unmap_user_page(uint32_t urp, uint32_t va);
 int      mmu68_protect_user_page(uint32_t urp, uint32_t va, bool writable);
+int      mmu68_protect_user_page_noflush(uint32_t urp, uint32_t va, bool writable);
 int      mmu68_protect_user_page_prot(uint32_t urp, uint32_t va, bool readable, bool writable);
+int      mmu68_protect_user_page_prot_noflush(uint32_t urp, uint32_t va, bool readable, bool writable);
 uint32_t mmu68_clone_cow(uint32_t src_urp);
 int      mmu68_resolve_cow(uint32_t urp, uint32_t fa);
 int      mmu68_translate_user(uint32_t urp, uint32_t va, bool write, uint32_t *out_pa);
