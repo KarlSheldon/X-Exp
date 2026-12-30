@@ -1,0 +1,114 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 24,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "linux-full",
+      "displayName": "Linux Full Cross Build (UEFI + ukernel + 68060 + Kickstart + AmigaDOS + Tests)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/linux-full",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_HOST_TESTS": "ON",
+        "BUILD_UEFI_TARGET": "ON",
+        "BUILD_M68K_OS": "ON",
+        "BUILD_USB_IMAGE": "ON"
+      }
+    },
+    {
+      "name": "vs2022-msvc-host",
+      "displayName": "Windows 11 Visual Studio 2022/2026 - Host Tools & 68060/FS Tests (MSVC)",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/build/vs2022-msvc-host",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "BUILD_HOST_TESTS": "ON",
+        "BUILD_UEFI_TARGET": "OFF",
+        "BUILD_M68K_OS": "OFF",
+        "BUILD_USB_IMAGE": "OFF"
+      }
+    },
+    {
+      "name": "vs2022-clang-uefi",
+      "displayName": "Windows 11 Visual Studio 2022/2026 - UEFI BOOTX64.EFI + ukernel.elf (Clang/LLD)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/vs2022-clang-uefi",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_HOST_TESTS": "OFF",
+        "BUILD_UEFI_TARGET": "ON",
+        "BUILD_M68K_OS": "OFF",
+        "BUILD_USB_IMAGE": "OFF",
+        "CMAKE_C_COMPILER": "clang"
+      }
+    },
+    {
+      "name": "vs2022-wsl-full",
+      "displayName": "Windows 11 Visual Studio 2022/2026 via WSL2 - Full OS & USB Image",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/vs2022-wsl-full",
+      "vendor": {
+        "microsoft.com/VisualStudioRemoteSettings/CMake/1.0": {
+          "sourceDir": "$env{HOME}/.vs/$ms{projectDirName}"
+        }
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_HOST_TESTS": "ON",
+        "BUILD_UEFI_TARGET": "ON",
+        "BUILD_M68K_OS": "ON",
+        "BUILD_USB_IMAGE": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "linux-full",
+      "configurePreset": "linux-full"
+    },
+    {
+      "name": "vs2022-msvc-host",
+      "configurePreset": "vs2022-msvc-host",
+      "configuration": "Release"
+    },
+    {
+      "name": "vs2022-clang-uefi",
+      "configurePreset": "vs2022-clang-uefi"
+    },
+    {
+      "name": "vs2022-wsl-full",
+      "configurePreset": "vs2022-wsl-full"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "linux-full",
+      "configurePreset": "linux-full",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "vs2022-msvc-host",
+      "configurePreset": "vs2022-msvc-host",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}

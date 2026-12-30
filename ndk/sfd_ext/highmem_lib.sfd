@@ -1,0 +1,21 @@
+==id $Id: highmem_lib.sfd 1.0 2026/12/24 AmigaOS68k $
+==base _HighMemBase
+==basetype struct Library *
+==libname highmem.library
+==include <exec/types.h>
+==include <amigaos68k/highmem.h>
+==bias 30
+==public
+VOID HM_GetInfo(struct HighMemInfo *info) (a0)
+ULONG HM_AllocExtent(ULONG mib) (d0)
+LONG HM_FreeExtent(ULONG handle) (d0)
+LONG HM_ReadExtent(ULONG handle, ULONG off_hi, ULONG off_lo, APTR buf, ULONG len) (d0,d1,d2,a0,d3)
+LONG HM_WriteExtent(ULONG handle, ULONG off_hi, ULONG off_lo, CONST_APTR buf, ULONG len) (d0,d1,d2,a0,d3)
+LONG HM_ZeroExtent(ULONG handle, ULONG off_hi, ULONG off_lo, ULONG len) (d0,d1,d2,d3)
+LONG HM_SelectBank(ULONG bank) (d0)
+ULONG HM_CurrentBank() ()
+ULONG HM_BankCount() ()
+APTR HM_WindowPtr(ULONG win_off, ULONG len) (d0,d1)
+LONG HM_CreateRAD(ULONG mib, CONST_STRPTR fs, CONST_STRPTR label) (d0,a0,a1)
+LONG HM_RemoveRAD(CONST_STRPTR dev_or_label) (a0)
+==end

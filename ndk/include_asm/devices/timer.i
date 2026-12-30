@@ -1,0 +1,21 @@
+; ** Clean-room AmI x64 v0.7 / AmigaOS 3.1/3.2 compatible include
+; ** File: devices/timer.i
+; ** For AmI x64 Asm 1.0 (MC68000-MC68060 + FPU + MMU)
+
+UNIT_MICROHZ EQU 0
+UNIT_VBLANK EQU 1
+UNIT_ECLOCK EQU 2
+UNIT_WAITUNTIL EQU 3
+UNIT_WAITECLOCK EQU 4
+TR_ADDREQUEST EQU 9
+TR_GETSYSTIME EQU 10
+TR_SETSYSTIME EQU 11
+tv_secs EQU 0
+tv_micro EQU 4
+TV_SIZEOF EQU 8
+ev_hi EQU 0
+ev_lo EQU 4
+EV_SIZEOF EQU 8
+tr_node EQU 0
+tr_time EQU 32
+TR_SIZEOF EQU 40

@@ -1,0 +1,193 @@
+AiWiter 1.0 (Amiga 68060 Word Processor) - Verification Record
+================================================================
+
+Date: 2026-12-29 UTC
+
+Target
+------
+AmigaOS 3.1+ (Motorola 68060 + hardware FPU).
+Supports:
+  - Workbench public screen (-WB, default)
+  - CyberGraphX v40+ RTG custom screens (-CL / --rtg)
+  - Native AGA custom screens (-CN / --aga; 72x36 DPI pixel aspect)
+  - 9-menu strip (incl. Toolbars menu with Tabbed Toolbars & independent toggles)
+  - 3 horizontally stacked top toolbars OR Tabbed Toolbars (1 row per tab:
+    Action / Format / Drawing + Stack toggle button), zero side toolbar:
+    * Action Toolbar  (28 px, native toolbar.library v47 TB_DOCK_TOP or fallback)
+    * Format Toolbar  (26 px, style/font/size/P-B-I-U/align/spacing/tabs/rulers)
+    * Drawing Toolbar (28 px, text/select/line/ortho/box/oval/crop/ILBM/order/setup)
+  - UK English inline spell checker (Dictionaries/English_UK.dict, 72,804 words
+    derived from wbritish/SCOWL + User.dict overrides + DICT_LICENSE.txt):
+    * Red wavy underlines (0xFFD81818) under typos and US-only spellings
+    * Live mode (while working, default ON) & Manual mode (check after work)
+    * Extras menu items, clickable UK:Live / UK:Man / UK:Chk status-bar badge,
+      Preferences row 8, LIVE_SPELL pref, LIVESPELL ToolType, CLI flags
+      (--live-spell / --manual-spell / --check-inline), and ARexx commands
+      (LIVESPELL, CHECKINLINE, CLEARSPELL)
+    * Direct US->UK suggestions (color->colour, center->centre, gray->grey) and
+      transposition/core tiebreakers (teh->the, speling->spelling)
+    * Single-allocation arena loader for fast startup and minimal fragmentation
+  - Anti-aliased outline & Amiga Intuition/Workbench font engine (FW_MAX_FONTS=64,
+    lazy per-face glyph cache, pure C99 integer/fixed-point math):
+    * TrueType (.ttf/.ttc): simple + compound glyf, kern
+    * OpenType CFF (.otf): Type 2 CharString stack interpreter (incl. CID & flex)
+    * Compugraphic Intellifont (.otag + CGIF v1 / CGI2 v2 .type + kerning)
+    * Native AmigaOS bullet.library v39+ bridge
+    * Amiga Intuition / Workbench bitmap fonts (FW_FONTTYPE_AMIGAFONT, tag [WB]):
+      - Clean-room .font (FCH/TFCH/OFCH) + Hunk DiskFontHeader (DFH_ID=0x0F80) parser
+      - Native diskfont.library OpenDiskFont/AvailFonts + graphics.library OpenFont
+      - Active Workbench/Intuition screen font registration (borrowed, never closed)
+      - Native ASL FontRequester via Text -> Workbench Font... (R-Amiga+-)
+      - WB Font... button inside Font Picker, CLI --wb-font <n[:sz]>, ARexx WBFONT
+      - Crisp 1:1 native strikes & 4x4 integer supersampled AA scaled/styled output
+      - Bundled TYPE_LOADSEG disk fonts: WBHelvetica.font (11/13/18), WBTimes.font
+        (11/15/24), WBTopaz.font (8/11)
+  - Enhanced display scaling (25%-400%, Fit Page Width / Fit Whole Page,
+    DPI presets 72/96/120/144 + AGA 72x36, pure-integer 16.8 bilinear ILBM
+    scaling, proportional H/V scrollbars)
+  - Wide document load/save formats (magic-first + extension auto-dispatch):
+    * IFF FORM SWRT (.fw, table_flags byte 23, backward compatible)
+    * Microsoft Word .docx (OOXML read Store+DEFLATE & write ZIP + <w:tbl>)
+    * OpenDocument .odt (read/write content.xml + tables)
+    * Enhanced RTF (read/write fonttbl/colortbl/page setup/header/footer/tables)
+    * HTML5 (.html/.htm read/write inline CSS + <table>)
+    * Markdown (.md read/write GFM pipe tables)
+    * AmigaGuide (.guide read/write)
+    * PDF 1.4 (.pdf shaded/bordered tables, vector shapes, RGB Image XObjects)
+    * IFF FORM FTXT (read ANSI SGR bold/italic/underline/color / write)
+    * Plain ASCII (.txt), CSV (.csv), PostScript Level 2 (.ps), CSV Print Merge
+  - Enhanced IFF Clipboard support (iffparse.library units 0-9, CAT/LIST unwrap):
+    * Rich text FORM FTXT (CHRS + AWRT attr defs + AWPF paragraph/table formats)
+    * Vector graphics FORM AWGR (GRFX chunk) & bitmap FORM ILBM/PBM + DTST_CLIPBOARD
+    * UTF-8 -> Latin-1 normalization on external FORM FTXT text
+    * 16-slot Clipboard History ring buffer with FNV-1a dedup & pinning
+    * Clipboard Manager & History requester (R-Amiga+Y, C:0 badge, --clip-manager)
+    * Paste Special (R-Amiga+H: Rich, Plain, Formatting Only, As Table, Smart Auto)
+    * Append Copy/Cut, Copy As (Plain/HTML/Markdown/RTF), Load/Save clipboard file
+    * Quick unit selection (0-9), CLIP_UNIT pref, CLIPUNIT ToolType, ARexx suite
+  - Full DataTypes & built-in importers (datatypes.library GID_PICTURE/GID_TEXT):
+    * Pure C99 RFC 1951 Inflate + Central-Directory ZIP reader (src/zip_codec.c)
+    * Graphics: IFF ILBM/PBM, PNG (tRNS), BMP (BI_RGB 1/4/8/24/32), GIF87a/89a
+      (LZW + transparency + interlace), PNM (P1-P6), TGA (types 2/3/10/11);
+      24-bit ByteRun1 FORM ILBM encoder
+    * Spreadsheets/Tables: XLSX (DEFLATE sharedStrings), ODS (DEFLATE
+      number-columns-repeated), SYLK (.slk), DIF (.dif), CSV, TSV
+    * WYSIWYG bordered/shaded tables with auto column width & right-align numeric
+  - Full AmigaOS ARexx Support (rexxsyslib.library v36+ + libamiga.a):
+    * Public host port AIWITER.1..99 (or --arexx-port / PORTNAME= ToolType)
+      integrated into the Intuition Wait() loop
+    * RXCOMM dispatch, OPTIONS RESULTS (rm_Result2 argstring strictly when RC=0),
+      SetRexxVar/GetRexxVar stem variables, async RexxMast launch & safe drain
+    * ~115 ARexx commands covering host/session, document/file/merge/prefs,
+      cursor/selection/text queries, sections, tables, typography/styles/fonts,
+      page setup, graphics, enhanced clipboard, view/toolbars, speller/thesaurus
+    * Built-in ARexx script interpreter (nested comments, IF/THEN/ELSE, DO/END,
+      LEAVE/ITERATE, PARSE VAR, SAY, EXIT, variables/stems, string/math funcs)
+    * Macro Recorder (coalesces typing, Play Rec, Save Rec...) & ARexx Console
+      & Macro Manager dialog (R-Amiga+D, RX/REC status badge, --arexx-console)
+    * Upgraded AMacro_1..5.rexx + new ARexx/BuildReport.rexx
+
+Toolchain and Build Flags
+-------------------------
+Cross-compiler: amigadev/crosstools:m68k-amigaos
+  m68k-amigaos-gcc (AmigaDev 16.2-rc29-26-g9d07b94df) 16.2.1b 20261010182711
+Amiga flags:
+  -m68060 -m68881 -O2 -std=c99 -Wall -Wextra -fno-strict-aliasing -D__AMIGA__ -noixemul -lamiga -lm
+Host compiler: cc (Ubuntu 24.04) -O2 -std=c99 -D_DEFAULT_SOURCE -Wall -Wextra -fno-strict-aliasing -lm
+Runtime test emulator: amitools 0.11.0 (vamos + hunktool) with machine68k
+
+Both host and Amiga 68060 builds completed with ZERO errors and ZERO warnings.
+
+Binary Identities (SHA-256)
+---------------------------
+25c98a2610b4e933382870859fd9dc489f2aa19c02770aebc636fc7674283341  build/amiga/AiWiter
+632674b77f61f08ab8a0ba774914de84c3d6a9586dfc13ddd8ab0ef8293c7e5f  build/amiga/AiWiter.info
+
+Static Binary Verification
+--------------------------
+- file build/amiga/AiWiter:
+    AmigaOS loadseg()ble executable/binary (476,272 bytes / ~466 KB)
+- hunktool info build/amiga/AiWiter:
+    TYPE_LOADSEG, 3 segments:
+      #000 CODE size 0x6ad10 (341 symbols; incl. fw_arexx_run_string, CheckRexxMsg)
+      #001 DATA size 0x00e84 (21 symbols)
+      #002 BSS  size 0x2ebc8 (32 symbols; incl. RexxSysBase, IFFParseBase, DataTypesBase)
+- hunktool info on bundled Workbench disk font strikes:
+    support/Fonts/WBHelvetica/13: TYPE_LOADSEG, #000 CODE 0x0724, absreloc32 (5 entries)
+    support/Fonts/WBTimes/15:     TYPE_LOADSEG, #000 CODE 0x07ec, absreloc32 (5 entries)
+    support/Fonts/WBTopaz/11:     TYPE_LOADSEG, #000 CODE 0x048c, absreloc32 (3 entries)
+- Embedded strings verified:
+    rexxsyslib.library, ARexx Console & Macro Manager, iffparse.library,
+    datatypes.library, diskfont.library, --wb-font, Clipboard Manager & History,
+    Paste Special, Check Spelling Inline, Dictionaries/English_UK.dict
+- Legacy branding audit: ZERO legacy product or vendor strings across src/,
+  tools/, tests/, docs/, README.md, Makefile, and build-amiga.sh.
+- ZERO ixemul string or dependency present.
+
+Host Regression Test Suite (make host-test)
+-------------------------------------------
+PASS: document editing, selection, undo, Appendix A nav, sort, outline
+PASS: proportional layout, columns, justification, page breaks, hit-testing
+PASS: IFF ILBM decode, SWRT round-trip, FTXT/ASCII/RTF/PS exports, Mail Merge
+PASS: speller, Damerau-Levenshtein suggestions, thesaurus, ARexx processor
+PASS: WYSIWYG render in fallback & toolbar.library v47 modes
+PASS: outline fonts (TTF/OTF-CFF/Intellifont), AA coverage, kerning, SWRT FONT chunk, RTF, ARexx
+PASS: scaling (25-400%, Fit, DPI, AGA, HScroll), PDF 1.4, DOCX OOXML, enhanced RTF, ARexx
+PASS: 3 stacked top toolbars, tabbed mode (1 row/tab), hide/show, prefs, ARexx
+PASS: UK English dictionary (72804 words), red squiggles, live/manual toggle, prefs, ARexx
+PASS: Amiga Intuition/Workbench fonts (.font/Hunk), 1:1 & 4x4 AA, SWRT, PDF/DOCX/RTF, ARexx
+PASS: Wide format load/save (RTF/DOCX/ODT/HTML5/MD/Guide/FTXT-ANSI/CSV/PDF + magic)
+PASS: Full IFF clipboard (rich FTXT+AWRT, plain, ILBM gfx, units 0-9, file I/O, ARexx)
+PASS: DataTypes graphics (PNG/BMP/GIF/PPM/TGA/ILBM) & tables (CSV/TSV/SYLK/DIF/XLSX/ODS) + ARexx
+PASS: Enhanced clipboard (AWPF tables, AWGR vectors, 16-slot pinned history, Append, CopyAs, Paste Special/Smart, Manager UI)
+PASS: Full ARexx (115+ cmds, stems, IF/DO/PARSE/funcs interpreter, macro recorder, Console UI)
+ALL AIWITER HOST TESTS PASSED! (15/15)
+
+Visual Verification (ARexx Console, Clipboard Manager, ImportShowcase, FontShowcase & UKSpell)
+----------------------------------------------------------------------------------------------
+- aiwiter_arexx_console.png (800x600): ARexx Console & Macro Manager (R-Amiga+D)
+  over Welcome.fw showing Port AIWITER.1, RexxMast status, Recorder state, M1-M5
+  + Run File..., Cmd input + Execute, 6 RC-colored command log rows, 5 action
+  buttons (Record, Play Rec, Save Rec..., Clear Log, Close), and clickable RX badge.
+- aiwiter_clipboard_manager.png (800x600): Clipboard Manager & History dialog
+  centered over ImportShowcase.fw with Units 0-9, summary bar, pinned [TBL] item,
+  [IMG], Markdown, HTML & text rows, action buttons, and clickable C:0 badge.
+- aiwiter_import_showcase.png / aiwiter_import_showcase_fp.png: 5-column
+  revenue table (right-aligned Q1-Q4) + embedded chart graphic.
+- aiwiter_wb_fonts.png / aiwiter_wb_fonts_fp.png: TTF, OTF CFF, Intellifont,
+  and Workbench disk fonts verified visually.
+- aiwiter_uk_live.png / aiwiter_uk_manual.png / aiwiter_uk_checked.png:
+  UK English inline red wavy squiggle modes verified visually.
+
+Native m68k Execution (vamos -C 68040 -m 8192 -s 256)
+-----------------------------------------------------
+- --version -> AiWiter 1.0 (29.12.2026) - AmigaOS 3.1+ MC68060/FPU (DataTypes / IFF Clipboard / Multi-Format)
+- --arexx support/ARexx/BuildReport.rexx -> "Report built: 19 words, 1 gfx (P1)" / "ARexx ran 26 cmd(s), RC=0"
+- Welcome.fw --arexx support/ARexx/AMacro_4.rexx -> "Pages=1 Words=111 Gfx=2" / "ARexx ran 2 cmd(s), RC=0"
+- ARexx Console --dump over Welcome.fw -> 800x600 PPM parity check vs host:
+  all UI/console/toolbar rows identical (diff_rows=6 strictly in footer y=560..565
+  due to AmigaOS DateToStr FORMAT_USA vs host strftime date/time format).
+- Earlier ImportShowcase.fw, Clipboard Manager (diff_rows=0), and multi-format
+  export/reload checks continue to pass.
+
+Known Verification Limits and Boundaries
+----------------------------------------
+1. Physical MC68060 hardware: Tests ran under vamos -C 68040 (amitools/machine68k
+   does not expose a 68060 profile). Real 68060 hardware uses 68060.library/FPSP.
+2. Live GUI / RexxMast IPC / iffparse clipboard.device / datatypes.library /
+   bullet.library / toolbar.library v47 / CyberGraphX / AGA / ASL runtime:
+   vamos provides headless DOS/Exec execution without Intuition, RexxMast, or
+   clipboard.device. Built-in ARexx interpreter and in-memory 10-unit clipboard
+   fallback handle headless runs cleanly; native AmigaOS rexxsyslib.library v36+
+   and libamiga.a SetRexxVar/GetRexxVar paths compile cleanly with zero ixemul.
+3. Bundled Fonts & Dictionary licensing:
+   - LiberationSerif.ttf & LiberationSans.ttf (and derived SoftTimes CGI2 outlines,
+     WBHelvetica.font, WBTimes.font, WBTopaz.font) are SIL OFL 1.1; Loma.otf is
+     GPL-2+ with Font Embedding Exception. See Fonts/FONTS_LICENSE.txt.
+   - English_UK.dict is derived from Debian wbritish (SCOWL British English word
+     list). See Dictionaries/DICT_LICENSE.txt.
+4. Stack requirement: Native m68k CLI runs require >= 64 KB stack (default Workbench
+   icon ToolType STACK=262144 and embedded $STACK:262144 cookie request 256 KB).
+   Running under vamos without -s 256 overflows vamos's default small stack.
+5. Host vs m68k DateStamp formatting: AmigaOS DateToStr FORMAT_USA outputs MM-DD-YY
+   and HH:MM:SS whereas host strftime outputs MM/DD/YYYY and HH:MM.

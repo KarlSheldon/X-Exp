@@ -1,0 +1,10 @@
+build/
+dist/
+support/
+*.o
+*.ppm
+*.pdf
+*.docx
+*.rtf
+*.aipg
+*.tmp

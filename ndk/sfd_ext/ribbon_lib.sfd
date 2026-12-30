@@ -1,0 +1,47 @@
+==id $Id: ribbon_lib.sfd 47.1 2026/12/29 AmigaOS68k $
+==base _RibbonBase
+==basetype struct Library *
+==libname ribbon.library
+==include <exec/types.h>
+==include <utility/tagitem.h>
+==include <intuition/intuition.h>
+==include <libraries/ribbon.h>
+==bias 30
+==public
+APTR RB_CreateA(struct TagItem *tags) (a0)
+==varargs
+APTR RB_CreateTags(Tag tag1, ...) (a0)
+VOID RB_Dispose(APTR rb) (a0)
+LONG RB_AddTabA(APTR rb, struct TagItem *tags) (a0,a1)
+==varargs
+LONG RB_AddTabTags(APTR rb, Tag tag1, ...) (a0,a1)
+BOOL RB_RemoveTab(APTR rb, ULONG tabID) (a0,d0)
+LONG RB_AddGroupA(APTR rb, ULONG tabID, struct TagItem *tags) (a0,d0,a1)
+==varargs
+LONG RB_AddGroupTags(APTR rb, ULONG tabID, Tag tag1, ...) (a0,d0,a1)
+BOOL RB_AddItemA(APTR rb, ULONG tabID, ULONG groupID, struct TagItem *tags) (a0,d0,d1,a1)
+==varargs
+BOOL RB_AddItemTags(APTR rb, ULONG tabID, ULONG groupID, Tag tag1, ...) (a0,d0,d1,a1)
+BOOL RB_AddItemStruct(APTR rb, ULONG tabID, ULONG groupID, struct RibbonItem *item) (a0,d0,d1,a1)
+BOOL RB_AttachWindow(struct Window *win, APTR rb, ULONG dockEdge) (a0,a1,d0)
+BOOL RB_DetachWindow(struct Window *win, ULONG dockEdge) (a0,d0)
+BOOL RB_SetActiveTab(APTR rb, ULONG tabID) (a0,d0)
+ULONG RB_GetActiveTab(APTR rb) (a0)
+BOOL RB_SetCollapsed(APTR rb, ULONG collapsed) (a0,d0)
+BOOL RB_IsCollapsed(APTR rb) (a0)
+ULONG RB_SetItemAttrsA(APTR rb, ULONG itemID, struct TagItem *tags) (a0,d0,a1)
+==varargs
+ULONG RB_SetItemAttrsTags(APTR rb, ULONG itemID, Tag tag1, ...) (a0,d0,a1)
+ULONG RB_GetItemAttrsA(APTR rb, ULONG itemID, struct TagItem *tags) (a0,d0,a1)
+==varargs
+ULONG RB_GetItemAttrsTags(APTR rb, ULONG itemID, Tag tag1, ...) (a0,d0,a1)
+ULONG RB_SetAttrsA(APTR rb, struct TagItem *tags) (a0,a1)
+==varargs
+ULONG RB_SetAttrsTags(APTR rb, Tag tag1, ...) (a0,a1)
+ULONG RB_GetAttrsA(APTR rb, struct TagItem *tags) (a0,a1)
+==varargs
+ULONG RB_GetAttrsTags(APTR rb, Tag tag1, ...) (a0,a1)
+BOOL RB_TriggerItem(struct Window *win, ULONG dockEdge, ULONG itemID) (a0,d0,d1)
+BOOL RB_GetRect(struct Window *win, ULONG dockEdge, struct IBox *outBox) (a0,d0,a1)
+VOID RB_RefreshWindow(struct Window *win) (a0)
+==end

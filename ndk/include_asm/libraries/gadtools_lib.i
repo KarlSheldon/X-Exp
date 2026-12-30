@@ -1,0 +1,20 @@
+; ** Clean-room AmI x64 v0.7 / AmigaOS 3.1/3.2 compatible include
+; ** File: libraries/gadtools_lib.i
+; ** For AmI x64 Asm 1.0 (MC68000-MC68060 + FPU + MMU)
+
+_LVOCreateGadgetA       EQU     -30
+_LVOFreeGadgets         EQU     -36
+_LVOGT_SetGadgetAttrsA  EQU     -42
+_LVOCreateMenusA        EQU     -48
+_LVOFreeMenus           EQU     -54
+_LVOLayoutMenuItemsA    EQU     -60
+_LVOLayoutMenusA        EQU     -66
+_LVOGT_GetIMsg          EQU     -72
+_LVOGT_ReplyIMsg        EQU     -78
+_LVOGT_RefreshWindow    EQU     -84
+_LVOGT_BeginRefresh     EQU     -90
+_LVOGT_EndRefresh       EQU     -96
+_LVOCreateContext       EQU     -114
+_LVODrawBevelBoxA       EQU     -120
+_LVOGetVisualInfoA      EQU     -126
+_LVOFreeVisualInfo      EQU     -132

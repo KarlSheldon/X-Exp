@@ -1,0 +1,141 @@
+@database AiPage.guide
+@author "AiPage 2.0 (Amiga 68060)"
+@(c) "2026 AiPage Contributors - MIT License"
+@$VER: AiPage.guide 2.0 (29.12.2026)
+
+@node MAIN "AiPage 2.0 - Amiga 68060 Desktop Publishing"
+@toc MAIN
+
+   AiPage 2.0 — Desktop Publishing for Amiga 68060
+   ===============================================
+   Inspired by Gold Disk Professional Page 2.0
+
+   @{" 1. Overview & Features          " link OVERVIEW}
+   @{" 2. Tabbed Top Toolbars & Menus  " link TOOLBARS}
+   @{" 3. Fonts (WB/TTF/OTF/IF)        " link FONTS}
+   @{" 4. Boxes, Text & Graphics       " link BOXES}
+   @{" 5. Clipboard & DataTypes        " link CLIPDT}
+   @{" 6. Saving & Exporting (PDF/DOCX)" link EXPORT}
+   @{" 7. UK English Spell Checker     " link SPELL}
+   @{" 8. Full ARexx Host & Macros     " link AREXX}
+   @{" 9. CLI & Workbench ToolTypes    " link CLI}
+
+@endnode
+
+@node OVERVIEW "Overview & Features"
+AiPage 2.0 is a native Motorola 68060 Desktop Publishing suite for
+AmigaOS 3.1+ (Workbench, CyberGraphX RTG, and native AGA).
+
+Key capabilities:
+ - Tabbed top toolbars (File & View, Tools, Typography, Insert & Export)
+ - toolbar.library v47 window-attached menus with GadTools fallback
+ - Editable Text Boxes, Graphic Boxes, Rules, Rectangles, and Ovals
+ - Multi-page layouts with Odd/Even Template (Master) Pages
+ - TrueType, OpenType, Compugraphic Intellifont & Intuition/WB fonts
+ - UK English Spell Checker with Live (in-work) and Post-work modes
+ - Full ARexx host port (AIPAGE.1) with 60+ commands & Rexx/ macros
+ - Amiga IFF Clipboard (units 0-9) and DataTypes import/export
+ - Native IFF FORM AIPG format, PDF 1.4 (Doc/Sheet/Selection),
+   Microsoft Word (.docx), and Enhanced RTF (.rtf)
+@endnode
+
+@node TOOLBARS "Tabbed Top Toolbars & Menus"
+AiPage places all toolbars horizontally across the top of the window
+in a compact tabbed strip:
+  [File & View]  [Tools]  [Typography]  [Insert & Export]  [Stack]
+
+Click any tab to switch toolbars, or click [Stack] to display all
+toolbars stacked across the top. All settings persist in
+Prefs/AiPage.prefs.
+@endnode
+
+@node FONTS "Fonts (Workbench, TrueType, OpenType, Intellifont)"
+AiPage unifies five font technologies:
+  [WB]  Intuition/Workbench .font files via diskfont.library & ASL
+  [TTF] TrueType (.ttf / .ttc) anti-aliased outline rasterizer
+  [OTF] OpenType CFF (.otf) outline rasterizer
+  [IF]  Compugraphic Intellifont (.otag/.type + bullet.library)
+  [BMP] Built-in SoftSerif, SoftSans, Topaz, and Courier fallbacks
+
+Place fonts in the Fonts/ drawer or load them via Style -> Open Outline
+Font or Style -> Workbench Font.
+@endnode
+
+@node BOXES "Boxes, Text & Graphics"
+Use the Tools tab to draw Text Boxes (TBox), Graphic Boxes (GBox),
+Rules (Line), Shaded Rectangles (Rect), and Ovals (Oval).
+
+ - Drag a box with Pointer (Ptr) to move; drag handles to resize.
+ - Double-click a Text Box to edit copy inline on the page.
+ - Double-click a Graphic Box to import a picture via DataTypes.
+ - Use Link to connect Text Boxes into a story chain.
+ - Use Front/Back, Clone, Lock, Wrap, and Mop to manage layout.
+@endnode
+
+@node CLIPDT "Clipboard & DataTypes"
+Clipboard:
+  Supports AmigaOS iffparse.library units 0-9. Copies text as IFF
+  FORM FTXT and graphics as IFF FORM ILBM; pastes FTXT, ILBM, and
+  DataTypes DTST_CLIPBOARD pictures.
+
+DataTypes:
+  Imports IFF ILBM/PBM, PNG, BMP, PPM, FTXT, ASCII, and any installed
+  AmigaOS picture/text DataType. Exports graphics/sheets to IFF ILBM
+  or 24-bit BMP and text to IFF FTXT or ASCII.
+@endnode
+
+@node EXPORT "Saving & Exporting (AIPG, PDF, Word DOCX, RTF)"
+ - Own Format (.aipg): Native big-endian IFF FORM AIPG container.
+ - PDF 1.4 (.pdf): Export Whole Document, Current Sheet, or Active
+   Selection (cropped to selected box) with vector shapes & 24-bit
+   RGB images.
+ - Microsoft Word (.docx): Standards-compliant OOXML ZIP archive.
+ - Rich Text Format (.rtf): Formatted RTF with font & color tables.
+@endnode
+
+@node SPELL "UK English Spell Checker (Live & Post-Work)"
+AiPage 2.0 includes a 63,482-word British English dictionary
+(Dictionaries/English_UK.dict) plus Dictionaries/User.dict. US-only
+spellings (color, center, gray, realize, organize, catalog, etc.) are
+flagged with direct British English suggestions.
+
+ - Live Mode (UK:Live): Red wavy squiggles highlight misspelled words
+   as you type and edit. Toggle via status bar UK:Live, File toolbar
+   Live button, or Edit -> Live Spell Check (UK).
+ - Post-Work Mode (UK:Post): Disables live squiggles until you run
+   Edit -> Check Spelling (Post-Work)... (Amiga-L), Spell toolbar icon,
+   or status bar Chk button.
+ - Speller Keys: 1-5 Replace | I Ignore | L Learn | N Next | Esc Close.
+@endnode
+
+@node AREXX "Full ARexx Host & Macros (AIPAGE.1)"
+AiPage 2.0 registers a native AmigaOS ARexx public port named AIPAGE.1
+(auto-incrementing AIPAGE.2..99, or custom via --rexx-port / REXXPORT).
+Supports OPTIONS RESULTS (RC=0/5/10/20 + RESULT argstrings).
+
+Launch macros via Project -> Run ARexx Macro... (Amiga-R) or CLI
+--rexx <script.rexx>. Example scripts are bundled in Rexx/:
+  Rexx/CreateNewsletter.rexx  - Builds 2-column UK newsletter
+  Rexx/BatchExportPDF.rexx    - Exports PDF, DOCX, and RTF
+  Rexx/UKSpellAudit.rexx      - Runs post-work UK spell audit
+
+Send 'HELP' to AIPAGE.1 for the full list of 60+ ARexx commands.
+@endnode
+
+@node CLI "CLI & Workbench ToolTypes"
+Workbench ToolTypes in AiPage.info:
+  SCREEN=WB|RTG|AGA, WIDTH=960, HEIGHT=680, TABBEDBARS=YES|NO,
+  TOOLBAR=YES|NO, WINMENU=YES|NO, ZOOM=100, DPI=96, CLIPUNIT=0..9,
+  DOCDRAWER=Documents, GFXDRAWER=ClipArt, FONTDRAWER=Fonts,
+  DICTDRAWER=Dictionaries, REXXDRAWER=Rexx, REXXPORT=AIPAGE.1,
+  LIVESPELL=YES|NO, STACK=262144
+
+CLI options:
+  AiPage --export-pdf out.pdf doc.aipg
+  AiPage --export-pdf-page sheet.pdf doc.aipg
+  AiPage --export-pdf-sel box.pdf doc.aipg
+  AiPage --export-docx out.docx doc.aipg
+  AiPage --live-spell / --post-spell / --spell doc.aipg
+  AiPage --rexx Rexx/CreateNewsletter.rexx / --rexx-cmd "INFO"
+  AiPage --list-fonts
+@endnode

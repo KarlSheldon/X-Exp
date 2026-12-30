@@ -1,0 +1,134 @@
+AmigaBasic 1.0 (Amiga 68060 RTG/AGA) - Build and Verification Record
+====================================================================
+
+Date: 2026-12-29 UTC
+
+Target
+------
+AmigaOS 3.1+ (Motorola 68060 + hardware FPU).
+Microsoft AmigaBASIC (1985) + HiSoft BASIC Professional structured extensions.
+Supports CyberGraphX v40+ RTG screens, native AGA chipset screens,
+AHI audio (`ahi.device` v4+) for BEEP/WAVE/SOUND (incl. WAIT/RESUME mixing),
+Narrator speech (`narrator.device` + `translator.library`) for SAY/TRANSLATE$,
+and GitHub REST API v3 over AmiSSL v5/v4 + `bsdsocket.library` v4+.
+
+Toolchain and Build Flags
+-------------------------
+Cross-compiler: amigadev/crosstools:m68k-amigaos
+  m68k-amigaos-gcc (AmigaDev 16.2-rc29-26-g9d07b94df) 16.2.1b 20261010182711
+Flags:
+  -m68060 -m68881 -O2 -std=c99 -Wall -Wextra -fno-strict-aliasing
+  -fno-builtin-sin -fno-builtin-cos -fno-builtin-tan
+  -fno-builtin-atan -fno-builtin-exp -fno-builtin-log
+  -fno-builtin-log10 -fno-builtin-pow
+  -D__AMIGA__ -noixemul -lm
+Host compiler: gcc (Ubuntu 24.04) -std=c99 -O2 -Wall -Wextra -fno-strict-aliasing -D_DEFAULT_SOURCE -lm
+Runtime test emulator: amitools 0.11.0 (vamos + hunktool) with machine68k 0.5.3
+
+Both host and Amiga 68060 builds completed with ZERO errors and ZERO warnings.
+
+Binary Identities (SHA-256)
+---------------------------
+2f8c695302550f153965b6fb8ff9b29ee8e70b8b4f939dd149c40dbff8d6f291  build/amiga/AmigaBasic (248K)
+661602ec55c7c297dd005136f3461704f74723acd904d18f3854d888e255dd0f  build/amiga/AmigaBasic.info (1.1K)
+
+Static Binary Verification
+--------------------------
+- `file build/amiga/AmigaBasic`:
+    AmigaOS loadseg()ble executable/binary
+- `hunktool info build/amiga/AmigaBasic`:
+    TYPE_LOADSEG
+    #000 CODE size 00036df0
+    #001 DATA size 00000450
+    #002 BSS  size 000004e4
+    `_SocketBase`, `_AmiSSLMasterBase`, `_AmiSSLBase`, `_AmiSSLExtBase` are in BSS
+    (lazily opened on demand, NOT in `__LIB_LIST__`).
+- Embedded cookies & library/device strings verified:
+    $VER: AmigaBasic 1.0 (29.12.2026) Amiga 68060 RTG/AGA
+    $STACK:262144
+    cybergraphics.library
+    gadtools.library
+    ahi.device
+    translator.library
+    narrator.device
+    bsdsocket.library
+    amisslmaster.library
+    api.github.com
+    RTG requires cybergraphics.library v40 or newer
+    TCP/IP stack (bsdsocket.library v4+) required
+    AmiSSL v5+ (amisslmaster.library v5) required
+- Zero `ixemul` string or dependency present.
+- Disassembly (`m68k-amigaos-objdump -d build/amiga/AmigaBasic`):
+    * 0 trapping 68881 transcendental opcodes (`fsin`, `fcos`, `ftan`, `fatan`,
+      `fetox`, `flogn`, `flog10`).
+
+Host Verification (`make host host-test`)
+-----------------------------------------
+AmigaBasic host tests: 429 run, 0 failed
+Covers: math68060 accuracy (< 1e-10 relative error vs <math.h>), 5 types &
+DEFINT..DEFSTR, CONST, SUB/FUNCTION (by-ref & SHARED), SELECT CASE, DO/LOOP,
+block IF/ELSEIF/END IF, $INCLUDE, strings (UCASE$/LCASE$/LTRIM$/RTRIM$/MID$=/
+PRINT USING), big-endian MKI$/CVI(2), MKL$/CVL(4), MKS$/CVS(4), MKD$/CVD(8),
+sequential & random file I/O (FIELD/LSET/GET#/PUT#/NAME AS/KILL), graphics
+(SCREEN/WINDOW/PALETTE/LINE B/BF/CIRCLE/PAINT/AREA/AREAFILL/GET/PUT/OBJECT.*),
+examples/mandelbrot.bas, 3-theme IDE render smoke test, PCM audio synthesis
+(calc_samples, sine zero-crossings, fade-in/out ramp, custom WAVE, mix_add
+saturation), BEEP, WAVE SIN/array%, SOUND WAIT/RESUME, TRANSLATE$, SAY with
+optional 9-element mode array, GitHub integration (base64/JSON/chunked/config/
+mocked REST/IDE dialogs), and Online Help (198 topics covering all commands,
+statements, functions, operators, data types, syntax & IDE/GitHub shortcuts,
+context-sensitive F1/Help key lookup, live search, category filter, Enter-to-Ok,
+and immediate HELP <topic|category|ALL>).
+
+Native m68k Execution (`vamos -C 68040 -m 8192 -s 256`)
+-------------------------------------------------------
+- `-- --version` -> PASS (RC=0):
+    AmigaBasic 1.0 (29.12.2026) - AmigaOS 3.1+ MC68060/FPU (RTG/AGA)
+- `-- examples/hello.bas arg1 arg2` -> PASS (RC=0):
+    Hello from AmigaBasic 1.0 (MC68060 RTG/AGA)!
+    Arguments (COMMAND$): [arg1 arg2]
+    DATE$: 12-29-2026  TIME$: 18:58:53
+    Free memory:  7802440
+- `-- examples/sound_speech.bas` -> PASS (RC=0, clean fallback with absent devices):
+    Playing BEEP chime via AHI (ahi.device v4+)...
+    Playing C-major chord via SOUND WAIT / SOUND RESUME...
+    Phonemes: HEHLOW AXMIY4GAX 68060
+    Audio/Speech demo completed cleanly.
+- `-- examples/calc_bench.bas` -> PASS (RC=0, ZERO opmode 0A traps):
+    SIN(PI/6)  = 0.5
+    COS(PI/3)  = 0.5
+    TAN(PI/4)  = 0.99999999999997
+    ATN(1) * 4 = 3.14159265358979
+    SQR(2)     = 1.41421356237309
+    EXP(1)     = 2.71828182845905
+    LOG(EXP(2))= 2
+    LOG10(1000)= 3
+    2 ^ 10     = 1024
+    Max |sin^2+cos^2-1| = 2.70894418008538e-14
+    ATN sum check       = 572.403530410057
+    Elapsed (s)         = 1.08000000000175
+- `-- --repl` (`HELP CIRCLE`, `HELP OPERATORS`, `SYSTEM`) -> PASS (RC=0, printed full syntax/notes/examples)
+
+Known Limits and Honest Boundaries
+----------------------------------
+1. Stack size: AmigaOS CLI users should run with `Stack 262144` (Workbench icon sets
+   `STACK=262144` and binary embeds `$STACK:262144` and `__stack = 262144`).
+2. GitHub live HTTPS requests: `bsdsocket.library` v4+ and AmiSSL v5+
+   (`amisslmaster.library` v5+) are not installed in `vamos`. All GitHub REST,
+   Base64, JSON, chunked HTTP, config, and IDE dialog flows were verified via
+   mocked HTTP tests on host; live TLS connections to `api.github.com` require
+   real AmigaOS 3.1+ hardware or WinUAE with a TCP/IP stack (Roadshow/Miami/AmiTCP)
+   and AmiSSL v5+ installed.
+3. AHI audio & Narrator speech runtime playback: `ahi.device` v4+, `narrator.device`,
+   and `translator.library` are not installed in `vamos`. Graceful missing-device
+   fallback was verified in `vamos` (zero crashes/hangs); actual audible playback
+   must be tested on real AmigaOS 3.1+ hardware or WinUAE with AHI, `narrator.device`,
+   and `translator.library` installed.
+4. `examples/mandelbrot.bas` in `vamos`: Completed cleanly on host (320x200, 24 RGB
+   colors); timed out at 10 minutes under Python `machine68k` emulation while steadily
+   flushing batched AGA frames.
+5. Physical 68060, RTG & AGA visual output: Tests ran under `vamos -C 68040`; live
+   CyberGraphX RTG, AGA bitplanes, GadTools pull-down menus, and physical 68060 hardware
+   still require testing on real hardware or WinUAE.
+6. Minor `vamos` warning: `mem_alloc:WARNING: orphan: 0x18 bytes` appears on exit on
+   every invocation (standard libnix startup allocation).

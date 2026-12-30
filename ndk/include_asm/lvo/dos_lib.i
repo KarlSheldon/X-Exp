@@ -1,0 +1,49 @@
+; ** Clean-room AmI x64 v0.7 / AmigaOS 3.1/3.2 compatible include
+; ** File: lvo/dos_lib.i
+; ** For AmI x64 Asm 1.0 (MC68000-MC68060 + FPU + MMU)
+
+_LVOOpen                EQU     -30
+_LVOClose               EQU     -36
+_LVORead                EQU     -42
+_LVOWrite               EQU     -48
+_LVOInput               EQU     -54
+_LVOOutput              EQU     -60
+_LVOSeek                EQU     -66
+_LVODeleteFile          EQU     -72
+_LVORename              EQU     -78
+_LVOLock                EQU     -84
+_LVOUnLock              EQU     -90
+_LVODupLock             EQU     -96
+_LVOExamine             EQU     -102
+_LVOExNext              EQU     -108
+_LVOInfo                EQU     -114
+_LVOCreateDir           EQU     -120
+_LVOCurrentDir          EQU     -126
+_LVOIoErr               EQU     -132
+_LVOCreateProc          EQU     -138
+_LVOExit                EQU     -144
+_LVOLoadSeg             EQU     -150
+_LVOUnLoadSeg           EQU     -156
+_LVODelay               EQU     -198
+_LVOWaitForChar         EQU     -204
+_LVOParentDir           EQU     -210
+_LVOExecute             EQU     -222
+_LVOSetProtection       EQU     -186
+_LVOSetComment          EQU     -180
+_LVODateStamp           EQU     -192
+_LVOAllocDosObject      EQU     -228
+_LVOFreeDosObject       EQU     -234
+_LVOExamineFH           EQU     -390
+_LVOFGetC               EQU     -306
+_LVOFPutC               EQU     -312
+_LVOFGets               EQU     -336
+_LVOFPuts               EQU     -342
+_LVOSystemTagList       EQU     -606
+_LVOReadArgs            EQU     -798
+_LVOFreeArgs            EQU     -858
+_LVOGetVar              EQU     -906
+_LVOSetVar              EQU     -900
+_LVODeleteVar           EQU     -912
+_LVOVPrintf             EQU     -954
+_LVOWriteChars          EQU     -942
+_LVOPutStr              EQU     -948

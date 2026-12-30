@@ -1,0 +1,54 @@
+==id $Id: Picasso96_lib.sfd 2.40 2026/12/20 AmigaOS68k $
+==base _P96Base
+==basetype struct Library *
+==libname Picasso96API.library
+==include <libraries/Picasso96.h>
+==bias 30
+==public
+struct BitMap *p96AllocBitMap(ULONG SizeX, ULONG SizeY, ULONG Depth, ULONG Flags, struct BitMap *friend_bitmap, RGBFTYPE RGBFormat) (d0,d1,d2,d3,a0,d7)
+VOID p96FreeBitMap(struct BitMap *bm) (a0)
+ULONG p96GetBitMapAttr(struct BitMap *bm, ULONG attribute_number) (a0,d0)
+LONG p96LockBitMap(struct BitMap *bm, UBYTE *buf, ULONG size) (a0,a1,d0)
+VOID p96UnlockBitMap(struct BitMap *bm, LONG Lock) (a0,d0)
+ULONG p96BestModeIDTagList(struct TagItem *Tags) (a0)
+==varargs
+ULONG p96BestModeIDTags(ULONG tag1, ...) (a0)
+ULONG p96RequestModeIDTagList(struct TagItem *Tags) (a0)
+==varargs
+ULONG p96RequestModeIDTags(ULONG tag1, ...) (a0)
+struct List *p96AllocModeListTagList(struct TagItem *Tags) (a0)
+==varargs
+struct List *p96AllocModeListTags(ULONG tag1, ...) (a0)
+VOID p96FreeModeList(struct List *ModeList) (a0)
+ULONG p96GetModeIDAttr(ULONG DisplayID, ULONG attribute_number) (d0,d1)
+struct Screen *p96OpenScreenTagList(struct TagItem *Tags) (a0)
+==varargs
+struct Screen *p96OpenScreenTags(ULONG tag1, ...) (a0)
+BOOL p96CloseScreen(struct Screen *screen) (a0)
+VOID p96WritePixelArray(struct RenderInfo *ri, UWORD SrcX, UWORD SrcY, struct RastPort *rp, UWORD DestX, UWORD DestY, UWORD SizeX, UWORD SizeY) (a0,d0,d1,a1,d2,d3,d4,d5)
+VOID p96ReadPixelArray(struct RenderInfo *ri, UWORD DestX, UWORD DestY, struct RastPort *rp, UWORD SrcX, UWORD SrcY, UWORD SizeX, UWORD SizeY) (a0,d0,d1,a1,d2,d3,d4,d5)
+ULONG p96WritePixel(struct RastPort *rp, UWORD x, UWORD y, ULONG color) (a1,d0,d1,d2)
+ULONG p96ReadPixel(struct RastPort *rp, UWORD x, UWORD y) (a1,d0,d1)
+VOID p96RectFill(struct RastPort *rp, UWORD MinX, UWORD MinY, UWORD MaxX, UWORD MaxY, ULONG ARGB) (a1,d0,d1,d2,d3,d4)
+VOID p96WriteTrueColorData(struct TrueColorInfo *tci, UWORD SrcX, UWORD SrcY, struct RastPort *rp, UWORD DestX, UWORD DestY, UWORD SizeX, UWORD SizeY) (a0,d0,d1,a1,d2,d3,d4,d5)
+VOID p96ReadTrueColorData(struct TrueColorInfo *tci, UWORD DestX, UWORD DestY, struct RastPort *rp, UWORD SrcX, UWORD SrcY, UWORD SizeX, UWORD SizeY) (a0,d0,d1,a1,d2,d3,d4,d5)
+struct Window *p96PIP_OpenTagList(struct TagItem *Tags) (a0)
+==varargs
+struct Window *p96PIP_OpenTags(ULONG tag1, ...) (a0)
+BOOL p96PIP_Close(struct Window *Window) (a0)
+LONG p96PIP_SetTagList(struct Window *Window, struct TagItem *Tags) (a0,a1)
+==varargs
+LONG p96PIP_SetTags(struct Window *Window, ULONG tag1, ...) (a0,a1)
+LONG p96PIP_GetTagList(struct Window *Window, struct TagItem *Tags) (a0,a1)
+==varargs
+LONG p96PIP_GetTags(struct Window *Window, ULONG tag1, ...) (a0,a1)
+struct IntuiMessage *p96PIP_GetIMsg(struct MsgPort *Port) (a0)
+VOID p96PIP_ReplyIMsg(struct IntuiMessage *IntuiMessage) (a1)
+LONG p96GetRTGDataTagList(struct TagItem *tags) (a0)
+==varargs
+LONG p96GetRTGDataTags(ULONG tag1, ...) (a0)
+LONG p96GetBoardDataTagList(ULONG board_number, struct TagItem *tags) (d0,a0)
+==varargs
+LONG p96GetBoardDataTags(ULONG board_number, ULONG tag1, ...) (d0,a0)
+ULONG p96EncodeColor(RGBFTYPE RGBFormat, ULONG Color) (d0,d1)
+==end

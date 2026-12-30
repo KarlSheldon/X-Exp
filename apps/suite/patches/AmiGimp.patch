@@ -1,0 +1,93 @@
+--- a/src/paint.c
++++ b/src/paint.c
+@@ -7,36 +7,50 @@
+ 
+ /* ---- Fast Integer Pixel Blending (MC68060-optimized) ---- */
+ 
++/* Exact division-free rounding divide by 255 for 0 <= x <= 65025 (huge MC68060 speedup) */
++#define AG_DIV255(x) ((((uint32_t)(x) + 128U) + (((uint32_t)(x) + 128U) >> 8)) >> 8)
++
+ uint32_t ag_blend_pixel(uint32_t dst, uint32_t src, AgBlendMode mode, int opacity)
+ {
+-    uint32_t sa = ((src >> 24) * (uint32_t)ag_clamp(opacity, 0, 255) + 127U) / 255U;
++    uint32_t src_a = src >> 24;
++    uint32_t sa;
+     uint32_t da = (dst >> 24) & 0xFFU;
+     uint32_t sr = (src >> 16) & 0xFFU, sg = (src >> 8) & 0xFFU, sb = src & 0xFFU;
+     uint32_t dr = (dst >> 16) & 0xFFU, dg = (dst >> 8) & 0xFFU, db = dst & 0xFFU;
+-    uint32_t rr, rg, rb, out_a;
++    uint32_t rr, rg, rb, out_a, inv_sa;
++
++    if (src_a == 0U || opacity <= 0) {
++        if (mode == AG_BLEND_OVERWRITE) return src & 0x00FFFFFFU;
++        return dst;
++    }
++    if (opacity >= 255) {
++        if (mode == AG_BLEND_NORMAL && src_a == 255U) return src;
++        sa = src_a;
++    } else {
++        sa = AG_DIV255(src_a * (uint32_t)opacity);
++    }
+ 
+     /* GIMP 3.2 Overwrite Paint Mode: replaces destination color/alpha directly */
+     if (mode == AG_BLEND_OVERWRITE) {
+-        uint32_t oa = (sa > 0) ? sa : 0;
+-        return (oa << 24) | (sr << 16) | (sg << 8) | sb;
++        return (sa << 24) | (sr << 16) | (sg << 8) | sb;
+     }
+-    if (sa == 0) return dst;
++    if (sa == 0U) return dst;
+ 
+     switch (mode) {
+     case AG_BLEND_MULTIPLY:
+-        rr = (sr * dr + 127U) / 255U;
+-        rg = (sg * dg + 127U) / 255U;
+-        rb = (sb * db + 127U) / 255U;
++        rr = AG_DIV255(sr * dr);
++        rg = AG_DIV255(sg * dg);
++        rb = AG_DIV255(sb * db);
+         break;
+     case AG_BLEND_SCREEN:
+-        rr = 255U - (((255U - sr) * (255U - dr) + 127U) / 255U);
+-        rg = 255U - (((255U - sg) * (255U - dg) + 127U) / 255U);
+-        rb = 255U - (((255U - sb) * (255U - db) + 127U) / 255U);
++        rr = 255U - AG_DIV255((255U - sr) * (255U - dr));
++        rg = 255U - AG_DIV255((255U - sg) * (255U - dg));
++        rb = 255U - AG_DIV255((255U - sb) * (255U - db));
+         break;
+     case AG_BLEND_OVERLAY:
+-        rr = (dr < 128U) ? (2U * sr * dr / 255U) : (255U - 2U * (255U - sr) * (255U - dr) / 255U);
+-        rg = (dg < 128U) ? (2U * sg * dg / 255U) : (255U - 2U * (255U - sg) * (255U - dg) / 255U);
+-        rb = (db < 128U) ? (2U * sb * db / 255U) : (255U - 2U * (255U - sb) * (255U - db) / 255U);
++        rr = (dr < 128U) ? AG_DIV255(2U * sr * dr) : (255U - AG_DIV255(2U * (255U - sr) * (255U - dr)));
++        rg = (dg < 128U) ? AG_DIV255(2U * sg * dg) : (255U - AG_DIV255(2U * (255U - sg) * (255U - dg)));
++        rb = (db < 128U) ? AG_DIV255(2U * sb * db) : (255U - AG_DIV255(2U * (255U - sb) * (255U - db)));
+         break;
+     case AG_BLEND_DARKEN:
+         rr = sr < dr ? sr : dr;
+@@ -69,18 +83,19 @@
+         break;
+     }
+ 
+-    if (da == 0) {
++    if (da == 0U) {
+         return (sa << 24) | (rr << 16) | (rg << 8) | rb;
+     }
+     if (sa == 255U) {
+         return 0xFF000000U | (rr << 16) | (rg << 8) | rb;
+     }
+ 
+-    out_a = sa + ((da * (255U - sa) + 127U) / 255U);
+-    if (out_a == 0) return 0;
+-    rr = (rr * sa + dr * (255U - sa) + 127U) / 255U;
+-    rg = (rg * sa + dg * (255U - sa) + 127U) / 255U;
+-    rb = (rb * sa + db * (255U - sa) + 127U) / 255U;
++    inv_sa = 255U - sa;
++    out_a = sa + AG_DIV255(da * inv_sa);
++    if (out_a == 0U) return 0U;
++    rr = AG_DIV255(rr * sa + dr * inv_sa);
++    rg = AG_DIV255(rg * sa + dg * inv_sa);
++    rb = AG_DIV255(rb * sa + db * inv_sa);
+     return (out_a << 24) | (rr << 16) | (rg << 8) | rb;
+ }
+ 

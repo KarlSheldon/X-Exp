@@ -1,0 +1,10 @@
+01_AiX_ROM_and_Shell_Guide.pdf|rom-shell|Core OS|AmI x64 Rom v.07 & AmI x64 Shell User Guide|4|UEFI boot, MC68060/FPU/MMU/JIT, SetCPU, >4 GiB High-Mem, RAD:, Dual-ABI, 107 AmigaDOS commands & ARexx 1.15
+02_AiXBench_Desktop_and_Themes_Guide.pdf|desktop-themes|Core OS|AmI x64 v0.7 Desktop, Themes & Preferences Guide|3|Desktop navigation, 13-Theme Live Engine, AmiDock, 16 Commodities, 29 Prefs editors & toolbars
+03_GNU_Compilers_and_NDK_Guide.pdf|gnu-ndk|Development|GNU 13.3.0 Compilers & NDK 3.2R4 Guide|3|Native C/C++/Fortran/Obj-C/Obj-C++ + libobjc, Binutils/GDB, NDK archives, ndk-gcc, elf2hunk & FlexCat
+04_Pascal_and_Editors_Guide.pdf|pascal-editors|Development|Borland Pascal 7, Free Pascal & Editors Guide|2|bpc/tpc/fpc dual-target compiler, BP7IDE menus, 45 SDK units, 14 includes & bundled editors
+05_AiXDev_IDE_and_Converter_Guide.pdf|aixdev-conv|Development|AmI x64 Dev 1.0 IDE & Legacy Amiga Converter Guide|3|Unified GNU+Pascal IDE, 10-language highlighting, amigaconv (7 legacy toolchains) & AminetSearch pipeline
+06_Internet_Web_and_AmigaWork_Guide.pdf|internet-apps|Apps & Web|Internet, Web, AmigaWork, AmigaPDF 2.0 & AmI x64 Help Guide|3|AmigaWeb 2.0, AminetSearch, AmiWork, FTP/Telnet/IRC, AmiJS, AmigaPDF 2.0, AmI x64 Help 1.0 & GDRIVE:
+07_System_Tools_Utilities_and_Media_Guide.pdf|tools-media|Apps & Media|System Tools, Utilities & DataTypes v47.4 Guide|3|SysSpeed, ShowConfig, KModCtl, Disk/Font/Media tools, Say, MultiView & all 120 DataTypes
+08_Hardware_Graphics_Audio_Print_Scan_Guide.pdf|hardware-io|Hardware|Hardware, Graphics, Audio, Print, Scan & Install Guide|2|RTG, BOBs/Blitter, GPU PAT-WC, AHI, USB-MIDI, Print/Scan drivers, USB/VM formats & Windows VS build
+09_Standard_Libraries_and_Devices_Reference.pdf|std-libs|Reference|Standard AmigaOS 3.1/3.2 Libraries & Devices Reference|3|85 FD modules / 1,201 LVOs, 43 SYS:Libs, 39 ReAction classes, ClassAct, MUI 3.8/5 & 30 Exec devices
+10_Custom_Libraries_Handlers_and_Extensions_Reference.pdf|custom-libs|Reference|Custom Libraries, Handlers & Extensions Reference|5|toolbar.library, highmem, SYS_AMIGA_LVO, 20 Aminet .library ports, 18+ handlers & 7 .kmod drivers

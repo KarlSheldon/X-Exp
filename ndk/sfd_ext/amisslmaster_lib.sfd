@@ -1,0 +1,14 @@
+==id $Id: amisslmaster_lib.sfd,v 5.27 2026-12-29 AmI x64 Exp $
+* "amisslmaster.library"
+==base _AmiSSLMasterBase
+==bias 30
+==public
+==include <exec/libraries.h>
+==include <utility/tagitem.h>
+BOOL InitAmiSSLMaster(LONG APIVersion, BOOL UsesOpenSSLStructs) (d0,d1)
+struct Library *OpenAmiSSL() ()
+VOID CloseAmiSSL() ()
+struct Library *OpenAmiSSLCipher(LONG Cipher) (d0)
+VOID CloseAmiSSLCipher(struct Library *CipherBase) (a0)
+LONG OpenAmiSSLTagList(LONG APIVersion, struct TagItem *tagList) (d0,a0)
+==end

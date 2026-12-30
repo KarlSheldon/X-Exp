@@ -1,0 +1,27 @@
+# AmigaFTP60 server configuration example
+# Copy this file, change every value for your system, then run:
+#   AmigaFTP60 server CONFIG=server.cfg
+
+# Required AmigaDOS directory exposed as FTP "/".
+ROOT=DH0:FTP
+
+# Account. USER and PASS are required unless ANONYMOUS=yes.
+USER=amiga
+PASS=change-me
+
+# Control listener. Port 2121 avoids colliding with an existing FTP daemon.
+PORT=2121
+BIND=0.0.0.0
+
+# Normally leave ADVERTISE unset. For NAT, set it to the public IPv4 address
+# and forward both the control port and the complete passive port range.
+# ADVERTISE=203.0.113.10
+PASVMIN=50000
+PASVMAX=50100
+
+# Anonymous login is disabled by default. Enabling it allows user name
+# "anonymous" with any password and gives the same read/write root access.
+ANONYMOUS=no
+
+# Idle control-connection timeout in seconds (30 to 86400).
+TIMEOUT=300

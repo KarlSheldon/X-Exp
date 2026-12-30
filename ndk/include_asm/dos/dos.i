@@ -1,0 +1,19 @@
+; ** Clean-room AmI x64 v0.7 / AmigaOS 3.1/3.2 compatible include
+; ** File: dos/dos.i
+; ** For AmI x64 Asm 1.0 (MC68000-MC68060 + FPU + MMU)
+
+MODE_OLDFILE    EQU     1005
+MODE_NEWFILE    EQU     1006
+MODE_READWRITE  EQU     1004
+OFFSET_BEGINNING EQU    -1
+OFFSET_CURRENT  EQU     0
+OFFSET_END      EQU     1
+ACCESS_READ     EQU     -2
+ACCESS_WRITE    EQU     -1
+SHARED_LOCK     EQU     -2
+EXCLUSIVE_LOCK  EQU     -1
+
+RETURN_OK       EQU     0
+RETURN_WARN     EQU     5
+RETURN_ERROR    EQU     10
+RETURN_FAIL     EQU     20

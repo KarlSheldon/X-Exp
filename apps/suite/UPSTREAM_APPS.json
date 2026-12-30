@@ -1,0 +1,77 @@
+{
+  "apps": {
+    "Ai-Basic": {
+      "binary": "ABasiC",
+      "branch": "main",
+      "commit_date": "2026-12-29T18:59:41Z",
+      "commit_message": "Add interactive online help for all commands, functions, and syntax",
+      "folder": "SYS:Apps/Ai-Basic",
+      "owner": "KarlSheldon",
+      "repo": "Ai-Basic",
+      "sha": "7daab2a515e8a4c639d57f57a3c17ed52ba39339",
+      "synced_at": "2026-12-29T22:36:06Z",
+      "url": "https://github.com/KarlSheldon/Ai-Basic"
+    },
+    "AiPage": {
+      "binary": "AiPage",
+      "branch": "main",
+      "commit_date": "2026-12-29T22:32:46Z",
+      "commit_message": "Add full ARexx host port (AIPAGE.1), 60+ commands, RexxMast launcher, and bundled macros",
+      "folder": "SYS:Apps/AiPage",
+      "owner": "KarlSheldon",
+      "repo": "AiPage",
+      "sha": "ba2b122cfffec62d91aea7ec40d32c32fb545eb6",
+      "synced_at": "2026-12-29T22:36:06Z",
+      "url": "https://github.com/KarlSheldon/AiPage"
+    },
+    "AiSheet": {
+      "binary": "AiSheet",
+      "branch": "main",
+      "commit_date": "2026-12-29T18:54:01Z",
+      "commit_message": "Add full native AmigaOS ARexx host support (AISHEET.1 port, rexxsyslib, 55+ commands)",
+      "folder": "SYS:Apps/AiSheet",
+      "owner": "KarlSheldon",
+      "repo": "AiSheet",
+      "sha": "0eb48699c409ddbe93905227db4f554f63663dc4",
+      "synced_at": "2026-12-29T22:36:06Z",
+      "url": "https://github.com/KarlSheldon/AiSheet"
+    },
+    "AmiGimp": {
+      "binary": "AmiGimp",
+      "branch": "main",
+      "commit_date": "2026-12-29T22:24:34Z",
+      "commit_message": "Add full ARexx port (AMIGIMP.1), enhanced 16.8 bilinear scaling, full IFF clipboard, DataTypes PNG/FTXT I/O, and icons o",
+      "folder": "SYS:Apps/AmiGimp",
+      "owner": "KarlSheldon",
+      "repo": "AmiGimp",
+      "sha": "56f03f89c0c1408de195a92790693cd50c88708d",
+      "synced_at": "2026-12-29T22:36:06Z",
+      "url": "https://github.com/KarlSheldon/AmiGimp"
+    },
+    "AmigaBasic": {
+      "binary": "AmigaBasic",
+      "branch": "main",
+      "commit_date": "2026-12-29T22:25:56Z",
+      "commit_message": "Fix status bar text contrast in Classic AmigaBASIC Blue theme",
+      "folder": "SYS:Apps/AmigaBasic",
+      "owner": "KarlSheldon",
+      "repo": "AmigaBasic",
+      "sha": "6f44a8af70cbedd09278ffafa2d1d68cc6b741dd",
+      "synced_at": "2026-12-29T22:36:06Z",
+      "url": "https://github.com/KarlSheldon/AmigaBasic"
+    },
+    "FinalWritter": {
+      "binary": "AiWriter",
+      "branch": "main",
+      "commit_date": "2026-12-29T22:27:19Z",
+      "commit_message": "Add full native AmigaOS ARexx host port, 115+ commands, script interpreter, recorder, and ARexx Console",
+      "folder": "SYS:Apps/AiWriter",
+      "local_dir": "AiWriter",
+      "owner": "KarlSheldon",
+      "repo": "FinalWritter",
+      "sha": "b2224795f4bc8bb7a2e1d4f26add438a14c3c141",
+      "synced_at": "2026-12-29T22:36:06Z",
+      "url": "https://github.com/KarlSheldon/FinalWritter"
+    }
+  }
+}

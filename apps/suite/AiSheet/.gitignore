@@ -1,0 +1,12 @@
+build/
+dist/
+support/
+*.o
+*.ppm
+*.pdf
+*.xlsx
+*.xls
+*.wk1
+*.csv
+*.asht
+.DS_Store

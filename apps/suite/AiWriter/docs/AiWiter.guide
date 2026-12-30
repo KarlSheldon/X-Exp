@@ -1,0 +1,158 @@
+@database AiWiter.guide
+@master AiWiter.guide
+@$VER: AiWiter.guide 1.0 (29.12.2026)
+
+@node "Main" "AiWiter 1.0 — Amiga 68060 Word Processor"
+@{b}AiWiter 1.0@{ub} (AmigaOS 3.1+ MC68060/FPU)
+Native Amiga 68060 word processor using toolbar.library v47.1.
+
+  @{" Overview & Display Modes " link "Display"}
+  @{" Menus & Top Toolbars     " link "UI"}
+  @{" File Formats & Printing  " link "Formats"}
+  @{" ARexx Scripting          " link "ARexx"}
+  @{" Cursor & Key Shortcuts   " link "Keys"}
+  @{" CLI Options & ToolTypes  " link "CLI"}
+@endnode
+
+@node "Display" "Overview & Display Modes"
+AiWiter supports three AmigaOS display modes:
+  * -WB  : Workbench public screen (default)
+  * -CL  : Custom CyberGraphX v40+ RTG screen (32/24/16-bit)
+  * -CN  : Custom native AGA screen (640x256 / 640x512; 72x36 DPI aspect)
+
+Display scaling supports 25%-400% zoom, Fit Page Width, Fit Whole Page,
+DPI presets (72/96/120/144/72x36), pure-integer bilinear ILBM scaling,
+and proportional horizontal/vertical scrollbars.
+
+When toolbar.library v47 is installed, menus attach directly to the
+window chrome and the Action Toolbar docks natively into the top border.
+Without toolbar.library, AiWiter uses standard GadTools pull-down menus
+and built-in 3D-beveled toolbars automatically.
+@endnode
+
+@node "UI" "Menus & Top Toolbars"
+All 9 AiWiter menus are available:
+  Project, Edit, Page, Toolbars, Text, Graphics, Extras, Styles, ARexx.
+
+Three horizontal toolbars are stacked at the top of the window (no side
+toolbar):
+  1. Action Toolbar  (28 px): New, Open, Save, Print, Clipboard, B/I/U, Zoom
+  2. Format Toolbar  (26 px): Style, Font, Size, Alignment, Spacing, Tabs
+  3. Drawing Toolbar (28 px): Text/Graphic tools, ILBM, Front/Back, Setup
+
+Use the Toolbars menu to toggle Tabbed Toolbars (1 row per tab with Action,
+Format, and Drawing tabs + Stack button), show or hide each toolbar
+separately, or choose Show All Toolbars / Hide All Toolbars.
+
+UK English Inline Spell Checker (Dictionaries/English_UK.dict, 72,804 words):
+  Highlights typos and US-only spellings with a red wavy underline.
+  * Live mode (while working): Extras -> Live Spell Check (UK) or UK:Live badge.
+  * Manual mode (after work):  Turn Live off (UK:Man), then Extras -> Check
+    Spelling Inline (UK:Chk) or Speller (F7). Clear with Clear Spell Marks.
+  * Demo document: Documents/UKSpellDemo.fw
+  * Dictionary licence: Dictionaries/DICT_LICENSE.txt
+@endnode
+
+@node "Formats" "File Formats, DataTypes & Clipboard"
+  * IFF FORM SWRT (.fw)   : Native big-endian format (FONT + table_flags)
+  * Word OOXML (.docx)    : Load (Store/DEFLATE) & Save (9 OOXML parts + tables)
+  * OpenDocument (.odt)   : Load & Save (content.xml, styles, tables)
+  * Enhanced RTF (.rtf)   : Load & Save (fonttbl, colortbl, headers, tables)
+  * HTML5 (.html/.htm)    : Load & Save (inline CSS + <table>)
+  * Markdown (.md)        : Load & Save (GFM pipe tables)
+  * AmigaGuide (.guide)   : Load & Save
+  * PDF 1.4 (.pdf)        : Vector shapes, Base-14 fonts, tables, RGB images
+  * IFF FORM FTXT (.ftxt) : Amiga formatted text (incl. ANSI SGR import)
+  * Plain ASCII (.txt)    : Configurable word-wrap export & import
+  * PostScript Level 2    : Fonts, vector shapes, tables & grayscale ILBM
+  * CSV (.csv) / Merge    : Table export & CSV form-letter Print Merge
+  * Graphics / DataTypes  : IFF ILBM/PBM, PNG, BMP, GIF, PNM, TGA +
+                            datatypes.library (GID_PICTURE / GID_TEXT)
+  * Tables / Spreadsheets : XLSX, ODS, SYLK (.slk), DIF (.dif), CSV, TSV
+  * Enhanced Clipboard    : iffparse.library units 0-9 (CAT/LIST unwrap),
+                            FTXT+AWRT+AWPF (tables), AWGR vectors, ILBM/PBM,
+                            DTST_CLIPBOARD, 16-slot pinned history, Manager (Y),
+                            Paste Special (H: Plain/Style/Table/Smart),
+                            Append Copy/Cut, Copy As (Plain/HTML/MD/RTF)
+  * Fonts                 : TrueType (.ttf/.ttc), OpenType CFF (.otf),
+                            Intellifont (.otag/.type + bullet.library v39+),
+                            Intuition / Workbench (.font + diskfont.library
+                            + ASL FontRequester + WBHelvetica/WBTimes/WBTopaz)
+  * Sample Assets         : Documents/ImportShowcase.fw, BudgetQ4.*,
+                            ClipArt/AmigaChart.png, AmigaBadge.bmp, AmigaStar.gif
+@endnode
+
+@node "ARexx" "ARexx Host, Interpreter & Macro Recorder"
+AiWiter exposes a native rexxsyslib.library v36+ public port (AIWITER.1..99,
+or PORTNAME= ToolType / --arexx-port) integrated into the Intuition Wait() loop
+with OPTIONS RESULTS, SetRexxVar/GetRexxVar stem variables (-lamiga), and async
+RexxMast dispatch. A built-in ARexx script interpreter handles --arexx, host,
+vamos, and setups without RexxMast (comments, IF/THEN/ELSE, DO/END, LEAVE,
+ITERATE, PARSE VAR, SAY, EXIT, variables/stems, string & math functions).
+
+Open ARexx Console & Macro Manager with R-Amiga+D, the RX/REC status-bar badge,
+or --arexx-console. Run scripts via ARexx menu (M1-M5, Run Script... R-Amiga+M),
+BuildReport.rexx, or CLI:
+  AiWiter --arexx ARexx/BuildReport.rexx
+  AiWiter --arexx-cmd "STATISTICS STEM ST" doc.fw
+
+Command groups (~115 commands):
+  Host/Session : VERSION, PORTNAME, STATUS, BEEP, SCREEN/WINDOWTOFRONT/BACK,
+                 REDRAW, LOCKGUI, UNLOCKGUI, HELP, RX, GETVAR, SETVAR,
+                 LASTERROR, LASTRESULT, RECORDSTART/STOP/PLAY/SAVE/STATUS,
+                 AREXXCONSOLE, REQUESTNOTIFY/CHOICE/STRING, QUIT/EXIT
+  Docs/Tables  : NEW, OPEN, SAVE, SAVEAS, CLEAR, CLOSE, FILENAME, ISMODIFIED,
+                 EXPORT*, IMPORT*, PRINT, PRINTMERGE, SAVEPREFS, LOADPREFS,
+                 INSERTTABLE, SETCELL, GETCELL
+  Text/Cursor  : TYPE, NEWLINE, UNDO, BACKSPACE, DELETE*, MOVECURSOR, SETPOS,
+                 SELECT*, CLEARSEL, GETCURSOR [STEM], GETPARACOUNT, GETTEXT,
+                 GETSEL, GETWORD, INSERTDATE/TIME/PAGENO/MERGE, SECTION
+  Format/Gfx   : OPENFONT, WBFONT, FONT, FONTSIZE, LISTFONTS/GETFONT [STEM],
+                 STYLE, POSITION, TEXTWIDTH, CASE, COLOR, OBLIQUE, ALIGN,
+                 SPACING, HYPHEN, INDENT, ADDTAB, CLEARTABS, COPY/PASTERULER,
+                 APPLYSTYLE, DEFINESTYLE, GETSTYLES [STEM], OUTLINE, GETPARA,
+                 PAGESIZE, ORIENTATION, COLUMNS, MARGINS, FIRSTPAGE,
+                 GETPAGESETUP [STEM], TOOL, DRAW*, SELECT/MOVE/RESIZEGFX,
+                 GFXFRONT/BACK/LOCK/COUNT, DELETEGFX, GETGFX [STEM]
+  Clip/View/UK : CUT, COPY, PASTE*, COPYAPPEND, CUTAPPEND, COPYAS, CLIP*,
+                 GOTOPAGE, VIEW, DPI, RULER, GUIDES, UNITS, BACKUP,
+                 GETVIEW [STEM], GETATTR, TOOLBAR, STATISTICS [STEM],
+                 SPELLCHECK, SPELLCOUNT, ADDWORD, SUGGEST, THESAURUS,
+                 LIVESPELL, CHECKINLINE, CLEARSPELL.
+@endnode
+
+@node "Keys" "Cursor & Keyboard Shortcuts"
+Right-Amiga shortcuts:
+  N=New  O=Open  E=Import  T=Import Table  S=Save  W=Save As  P=Print  Q=Quit
+  Z=Undo X=Cut   C=Copy    V=Paste  H=Paste Special  Y=Clipboard Manager
+  D=ARexx Console  M=Run ARexx Script
+  A=Sel All  B=Bold  I=Italic  U=Under  F=Find  R=Replace  L=PageBreak
+  G=GoToPage J=Front K=Back  0=Copy Ruler  1=Paste Ruler
+  3=Date  5=Time  7=Page#  ==Open Font  -=WB Font  [=Speller  ]=Thesaurus
+
+Cursor movement:
+  Arrows, Ctrl+Left/Right (word), Alt+Left/Right (sentence),
+  Alt+Up/Down (paragraph), Ctrl+Alt+Up/Down (doc start/end).
+  Hold Shift to extend selection.
+@endnode
+
+@node "CLI" "CLI Options & ToolTypes"
+  -WB | -CL | -CN | --rtg | --aga | --width N | --height N | --no-toolbar
+  --hide-action-bar | --hide-format-bar | --hide-draw-bar
+  --tabbed-toolbars | --toolbar-tab <action|format|draw>
+  --live-spell | --manual-spell | --check-inline
+  --clip-unit <0..9> | --clip-manager
+  --zoom <25..400|fit-width|fit-page> | --dpi <36..288>
+  --font path | --wb-font name[:sz] | --list-fonts | --dump out.ppm
+  --import file | --import-gfx image | --import-table sheet
+  --stats | --spell | --export-pdf | --export-docx | --export-odt
+  --export-rtf | --export-html | --export-md | --export-guide | --export-csv
+  --export-ps | --export-txt | --export-ftxt | --merge csv out
+  --arexx script | --arexx-cmd cmd | --arexx-port name | --arexx-console
+
+Workbench ToolTypes:
+  SCREEN, WIDTH, HEIGHT, ZOOM=25..400|FITWIDTH|FITPAGE, DPI=36..288,
+  TOOLBAR, ACTIONBAR, FORMATBAR, DRAWBAR, TABBEDBARS, LIVESPELL, CLIPUNIT=0..9,
+  PORTNAME=AIWITER, WINMENU, DOCDRAWER, GFXDRAWER, MACRODRAWER,
+  FONTDRAWER=Fonts, MAKEBACKUP, STACK=262144.
+@endnode

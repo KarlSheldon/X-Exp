@@ -1,0 +1,17 @@
+==id $Id: scanner_lib.sfd 40.1 2026/12/21 AmigaOS68k $
+==base _ScannerBase
+==basetype struct Library *
+==libname scanner.device
+==include <exec/types.h>
+==include <amigaos68k/scanner_vendors.h>
+==bias 42
+==public
+VOID Scan_GetPrefs(scan_prefs_t *out) (a0)
+VOID Scan_SetPrefs(CONST scan_prefs_t *in) (a0)
+LONG Scan_Discover(CONST_STRPTR probe_host, scan_discovered_t *out_list, LONG max_out) (a0,a1,d0)
+LONG Scan_Acquire(CONST scan_prefs_t *prefs, scan_image_t *out_img) (a0,a1)
+LONG Scan_CropScale(CONST scan_image_t *src, CONST scan_crop_rect_t *crop, CONST scan_prefs_t *prefs, scan_image_t *out_img) (a0,a1,a2,a3)
+LONG Scan_SaveFormat(CONST scan_image_t *img, CONST_STRPTR path, ULONG fmt) (a0,a1,d0)
+LONG Scan_SavePDF(CONST scan_image_t *img, CONST_STRPTR path) (a0,a1)
+LONG Scan_CopyToPrinter(CONST scan_image_t *img, CONST scan_prefs_t *prefs) (a0,a1)
+==end

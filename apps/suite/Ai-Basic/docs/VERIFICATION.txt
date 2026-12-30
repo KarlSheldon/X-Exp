@@ -1,0 +1,116 @@
+ABasiC 1.0 (Amiga 68060 RTG/AGA) - Build and Verification Record
+================================================================
+
+Date: 2026-12-29 UTC
+
+Target
+------
+AmigaOS 3.1+ (Motorola 68060 + hardware FPU).
+Supports CyberGraphX v40+ RTG screens, native AGA chipset screens, and
+GitHub REST API v3 over AmiSSL v5/v4 + `bsdsocket.library` v4+.
+AUTO mode (default) prefers RTG when cybergraphics.library v40+ is present
+and falls back to AGA otherwise.
+
+Toolchain and Build Flags
+-------------------------
+Cross-compiler: amigadev/crosstools:m68k-amigaos
+  m68k-amigaos-gcc (AmigaDev 16.2-rc29-26-g9d07b94df) 16.2.1b 20261010182711
+Flags:
+  -m68060 -m68881 -O2 -std=c99 -Wall -Wextra -fno-strict-aliasing -D__AMIGA__ -noixemul -lm
+Host compiler: gcc (Ubuntu 24.04) -O2 -std=c99 -D_DEFAULT_SOURCE -Wall -Wextra -fno-strict-aliasing -lm
+Runtime test emulator: amitools 0.11.0 (vamos + hunktool) with machine68k 0.5.3
+
+Both host and Amiga 68060 builds completed with zero errors and zero warnings.
+
+Binary Identities (SHA-256)
+---------------------------
+1da3838978351e70a82771a31a363bf4fb648fb0f9da5172e6787b2230162f10  build/amiga/ABasiC (230K)
+a8a6df2416151548dc4a40c27843e230e26a81ce517a1e151552b99482874fc0  build/amiga/ABasiC.info (1.1K)
+
+Static Binary Verification
+--------------------------
+- `file build/amiga/ABasiC`:
+    AmigaOS loadseg()ble executable/binary
+- `hunktool info build/amiga/ABasiC`:
+    TYPE_LOADSEG, 3 segments (#000 CODE 00032ad4, #001 DATA 000003fc, #002 BSS 000002b4)
+    `_SocketBase`, `_AmiSSLMasterBase`, `_AmiSSLBase`, `_AmiSSLExtBase` are in BSS
+    (lazily opened on demand, NOT in `__LIB_LIST__`).
+- Embedded cookies & library strings verified:
+    $VER: ABasiC 1.0 (28.12.2026) Amiga 68060 RTG/AGA
+    $STACK:262144
+    cybergraphics.library
+    gadtools.library
+    bsdsocket.library
+    amisslmaster.library
+    api.github.com
+    RTG requires cybergraphics.library v40 or newer
+    TCP/IP stack (bsdsocket.library v4+) required
+    AmiSSL v5+ (amisslmaster.library v5) required
+- No `ixemul` string or dependency present.
+
+Host Regression Test Suite (`make host-test`)
+---------------------------------------------
+PASS: math, precedence, Errata R-84/R-85
+PASS: strings, PRINT USING (R-48), REPLACE$, VARPTR (R-148), big-endian CV*/MK*
+PASS: SWAP elements and whole-array rejection (R-34)
+PASS: WHILE/WEND, DEF FN, DATA/READ, ON ERROR, RENUMBER, BREAK/CONT
+PASS: sequential/random file I/O, RGET#/RPUT# (R-167), CHDIR (R-142), BSAVE/BLOAD
+PASS: graphics rasterizer, Errata R-100/R-105, SSHAPE/GSHAPE/WINDOW/CMD, IDE render
+PASS: sound/WAVE/VOLUME/AUDIO/INPLAY, TRANSLATE$ (R-134), NARRATE
+PASS: examples/errata_tests.bas
+PASS: GitHub REST/base64/JSON/chunked/config & IDE pull/push (auto-numbering)
+PASS: Online Help DB (184 topics), context F1/Help, search, HELP topic & bare HELP
+ALL HOST REGRESSION TESTS PASSED!
+
+Native m68k Execution (`vamos -C 68040 -m 8192 -s 256`)
+-------------------------------------------------------
+- `ABasiC -- --version` -> PASS (RC=0):
+    ABasiC 1.0 (28.12.2026) - AmigaOS 3.1+ MC68060/FPU (RTG/AGA)
+- `ABasiC -- examples/hello.bas` -> PASS (RC=0):
+    Hello from Amiga 68060 ABasiC!
+    STAIR
+         STEP
+    Price: $1,234.50-
+    Count: 42.75
+    Line 1..5 squared = 1, 4, 9, 16, 25
+- `ABasiC -- examples/file_io_demo.bas` -> PASS (RC=0):
+    SEQ1: AMIGA,68060
+    SEQ2: RTG,AGA
+    RND: ABasiC           CPU= 68060
+    File I/O Demo OK
+- `ABasiC -- --repl` (`HELP BOX`, `HELP`, `SYSTEM`) -> PASS (RC=0):
+    `HELP BOX` printed full syntax/notes/Errata R-100/example;
+    bare `HELP` printed `No error line set` (MetaComCo compatible).
+
+Known Verification Limits and Boundaries
+----------------------------------------
+1. GitHub live HTTPS requests: `bsdsocket.library` v4+ and AmiSSL v5+
+   (`amisslmaster.library` v5+) are not installed in `vamos`. All GitHub REST,
+   Base64, JSON, chunked HTTP, config, and line-numbered IDE pull/push flows
+   were verified via mocked HTTP tests on host; live TLS connections to
+   `api.github.com` require real AmigaOS 3.1+ hardware or WinUAE with a TCP/IP
+   stack (Roadshow/Miami/AmiTCP) and AmiSSL v5+ installed.
+2. Physical 68060 hardware: Tests ran under `vamos -C 68040` (amitools/machine68k does not
+   expose a 68060 profile). Real 68060 hardware requires the standard 68060.library / FPSP
+   for instructions delegated by the MC68060.
+3. `ATN` under `vamos -C 68040`: `calc_bench.bas` and `errata_tests.bas` stopped in
+   `machine68k` with `fpgen_rm_reg: unimplemented opmode 0A` (68881 transcendental FATAN),
+   because machine68k's 68040 FPU emulation does not implement transcendental FPSP opmodes.
+   Both programs passed completely on the IEEE 754 host build.
+4. CyberGraphX RTG runtime rendering: `cybergraphics.library` is not present in `vamos`.
+   RTG mode selection and ARGB presentation were statically verified via disassembly;
+   runtime testing on a CyberGraphX/Picasso96 system or RTG-capable emulator is still needed.
+5. Physical AGA bitplanes & GadTools pull-down menus: `vamos` uses default stubs for
+   graphics/Intuition calls, so visual appearance on real AGA hardware and live menu
+   interaction inside the IDE still require testing on real AmigaOS 3.1+/WinUAE.
+6. Audio/Speech hardware: `ab_sys_sound_play` and `ab_sys_translate`/`ab_sys_narrate`
+   currently use clean software/phoneme-rule fallbacks (Appendix D rules) rather than
+   direct Paula `audio.device` / `narrator.device` I/O to avoid emulator hangs.
+7. Graphics throughput note: `DRAW` calls `gfx_plat_present()` per invocation, so programs
+   issuing 10,000+ single-pixel `DRAW` calls (e.g., `mandelbrot.bas`) are slow under `vamos`
+   (`WaitTOF()` per pixel).
+8. Minor `vamos` warning: `mem_alloc:WARNING: orphan: 0x18 bytes` appears on every invocation
+   including `--version` (standard libnix startup/StdIO allocation not freed on exit in vamos).
+9. Errata R-85 rounding note: IEEE 754 double evaluates `(ATN(.5774))*(180/PI)` to
+   `30.0021369781408` (matching Python `math`), whereas the 1985 printed errata sheet
+   listed `30.0021386840363`.

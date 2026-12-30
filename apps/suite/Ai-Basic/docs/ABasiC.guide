@@ -1,0 +1,78 @@
+@database "ABasiC.guide"
+@author "Karl Sheldon"
+@(c) "2026 MIT License"
+@$VER: ABasiC.guide 1.0 (28.12.2026)
+
+@node main "ABasiC 1.0 (Amiga 68060 RTG/AGA)"
+ABasiC 1.0 - MetaComCo ABasiC IDE & Interpreter for AmigaOS 3.1+ (MC68060/FPU)
+
+ @{" Getting Started " link start}
+ @{" CLI & Workbench " link cli}
+ @{" Native IDE Guide " link ide}
+ @{" Language Overview " link lang}
+ @{" Rev-A Errata Notes " link errata}
+@endnode
+
+@node start "Getting Started"
+Copy the ABasiC drawer anywhere on your Amiga (68060 + FPU, AmigaOS 3.1+).
+Double-click ABasiC to launch the IDE on RTG (CyberGraphX v40+) or AGA.
+From Shell, pass a program name (e.g. ABasiC Examples/hello.bas) to run directly.
+@endnode
+
+@node cli "CLI & Workbench Options"
+ABasiC                     Launch native RTG/AGA IDE
+ABasiC <prog[.bas]>        Run program directly from CLI
+ABasiC --rtg <prog>        Force CyberGraphX RTG screen
+ABasiC --aga <prog>        Force native AGA screen
+ABasiC --check <prog>      Syntax check without running
+ABasiC --dump out.ppm <p>  Save framebuffer to PPM image
+ABasiC --repl              Interactive CLI immediate mode
+ABasiC --version / --help  Show version or help
+@endnode
+
+@node ide "Native IDE Guide"
+F1/Help Online Help        F2/Tab Switch Editor/Console
+F5  Run program            F6     Variable Watch
+F8  Single-step            F9     Toggle Breakpoint
+F10 Toggle Graphics Output Ctrl-S Save / Ctrl-F Find / Ctrl-Q Quit
+Ctrl-G GitHub Browse/Pull  Ctrl-P GitHub Push/Commit  Ctrl-K GitHub Config
+
+Online Help covers all commands, functions, operators, errata, and syntax.
+Use Up/Dn/PgUp/PgDn to browse, Tab/L/R for category, type to search,
+Enter to send to console. Bare HELP lists last error line; HELP topic
+shows documentation.
+
+Click Mode on the toolbar to toggle RTG/AGA preference.
+Click Theme to cycle Classic Blue, Workbench 3.1 Grey, and Dark Slate.
+Click GitHub to browse/pull/push via REST API v3 (bsdsocket.library v4+ and
+AmiSSL v5/v4, opened lazily). Config: ENVARC:ABasiC_github.cfg or S:.
+@endnode
+
+@node lang "Language Overview"
+Core MetaComCo ABasiC features:
+- Types: % integer (32-bit), ! single (default), # double, $ string
+- Graphics: SCREEN, WINDOW, PENA/PENB/PENO, RGB, DRAWMODE, BOX, CIRCLE,
+            DRAW, MAT DRAW, AREA, MAT AREA, PAINT, PATTERN, LINEPAT,
+            SSHAPE, GSHAPE, PIXEL, ASK CURSOR/MOUSE/RGB/WINDOW
+- File I/O: OPEN, APPEND, CLOSE, CMD, FIELD, LSET, RSET, RGET#, RPUT#,
+            BLOAD, BSAVE, CHDIR, DIR, SCRATCH, RENAME
+- Sound/Speech: WAVE, VOLUME, PERIOD, SOUND(), AUDIO, INPLAY, TRANSLATE$, NARRATE
+- System/Debug: PEEK/POKE (_W/_L), VARPTR, EXECBASE, LIBCALL, TRON/TROFF, BREAK
+@endnode
+
+@node errata "Rev-A Errata Compliance (9/4/1985)"
+All key Rev-A Errata specifications are honored:
+- R-34: SWAP works on array elements, rejects whole arrays
+- R-48: Trailing minus format in PRINT USING ("##.##-")
+- R-84/R-85: TAN = SIN/COS; PI is double precision
+- R-87: String concatenation uses +
+- R-96: ANIMATE reports unimplemented notice cleanly
+- R-100: BOX uses pixel cursor when first corner omitted
+- R-104/R-105: DRAWMODE 1 uses PENB; FONT clears screen/window
+- R-121: SSHAPE/GSHAPE array dimensions
+- R-133/R-134: SOUND() function syntax; parenthesized TRANSLATE$()
+- R-140/R-141/R-142: Quoted BLOAD/BSAVE; CHDIR updates working dir
+- R-148: VARPTR(S$) descriptor has 2-byte len at +0, ptr at +2
+- R-167: RGET#/RPUT# for random-access files
+- R-175: Auto .bas extension on SAVE/LOAD/RUN; explicit on RENAME
+@endnode

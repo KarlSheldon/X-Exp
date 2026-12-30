@@ -1,0 +1,9 @@
+## version $VER: demo.catalog 1.0 (20.12.2026)
+## language deutsch
+## codeset 0
+;
+MSG_GREETING
+Hallo von AmigaOS68k FlexCat Lokalisierung!
+;
+MSG_STATUS
+Katalog geladen ueber locale.library (IFF FORM CTLG).

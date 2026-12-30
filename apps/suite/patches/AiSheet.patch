@@ -1,0 +1,11 @@
+--- a/docs/MANUAL.md
++++ b/docs/MANUAL.md
+@@ -27,7 +27,7 @@
+ - **Insert Chart**: Select a numeric range and choose **Insert -> Bar / Line / Pie Chart from Selection**.
+ 
+ ## 6. Amiga Clipboard & DataTypes
+-- **Copy / Cut (`Amiga+C` / `Amiga+X`)**: Writes tab-delimited `FORM FTXT` to Amiga `clipboard.device` unit 0 so cells can be pasted directly into Final Writer, Wordworth, or any text editor.
++- **Copy / Cut (`Amiga+C` / `Amiga+X`)**: Writes tab-delimited `FORM FTXT` to Amiga `clipboard.device` unit 0 so cells can be pasted directly into AiWriter, Wordworth, or any text editor.
+ - **Copy Selection as ILBM**: Renders the current selection to a 24-bit `FORM ILBM` on the Amiga Clipboard.
+ - **Paste (`Amiga+V`)**: Imports `FORM FTXT` text into cells starting at the cursor, or imports `FORM ILBM` from the clipboard as an embedded graphic.
+ - **DataTypes**: Use **Project -> Import DataType Image/Text...** and **Export DataType ILBM/FTXT...** to exchange data with any installed AmigaOS DataType.

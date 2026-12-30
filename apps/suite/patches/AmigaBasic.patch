@@ -1,0 +1,35 @@
+--- a/src/math68060.c
++++ b/src/math68060.c
+@@ -1,6 +1,27 @@
+ #include "math68060.h"
+ #include <stdint.h>
+ 
++#ifdef __AMIGAOS68K_POSIX__
++#include <math.h>
++double ab_fabs(double x)  { return fabs(x); }
++double ab_floor(double x) { return floor(x); }
++double ab_ceil(double x)  { return ceil(x); }
++double ab_fmod(double x, double y) { return (y == 0.0) ? 0.0 : fmod(x, y); }
++double ab_sqrt(double x)  { return (x <= 0.0) ? 0.0 : sqrt(x); }
++double ab_sin(double x)   { return sin(x); }
++double ab_cos(double x)   { return cos(x); }
++double ab_tan(double x)   { return tan(x); }
++double ab_atan(double x)  { return atan(x); }
++double ab_exp(double x)   { return exp(x); }
++double ab_log(double x)   { return (x <= 0.0) ? -1e308 : log(x); }
++double ab_log10(double x) { return (x <= 0.0) ? -1e308 : log10(x); }
++double ab_pow(double base, double ex) {
++    if (ex == 0.0) return 1.0;
++    if (base == 0.0) return ex > 0.0 ? 0.0 : 1e308;
++    return pow(base, ex);
++}
++#else
++
+ double ab_fabs(double x)
+ {
+     return x < 0.0 ? -x : x;
+@@ -262,3 +283,4 @@
+     if (base < 0.0) return 0.0;
+     return ab_exp(ex * ab_log(base));
+ }
++#endif /* !__AMIGAOS68K_POSIX__ */

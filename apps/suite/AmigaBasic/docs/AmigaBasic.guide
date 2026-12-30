@@ -1,0 +1,69 @@
+@database "AmigaBasic.guide"
+@$VER: AmigaBasic.guide 1.0 (29.12.2026)
+
+@node MAIN "AmigaBasic 1.0 (Amiga 68060 RTG/AGA)"
+AmigaBasic 1.0 - Microsoft AmigaBASIC (1985) + HiSoft BASIC Professional
+Target: AmigaOS 3.1+ MC68060 with hardware FPU (CyberGraphX RTG / AGA)
+
+  @{" Getting Started & CLI " link CLI}
+  @{" Native IDE Guide      " link IDE}
+  @{" Language Overview     " link LANG}
+  @{" Graphics & Objects    " link GFX}
+  @{" 68060 Math & Limits   " link LIMITS}
+@endnode
+
+@node CLI "Getting Started & CLI"
+  AmigaBasic                                 Launch native RTG/AGA IDE
+  AmigaBasic examples/hello.bas arg1 arg2    Direct CLI execution (COMMAND$)
+  AmigaBasic --aga examples/graphics_demo.bas
+  AmigaBasic --rtg examples/mandelbrot.bas
+  AmigaBasic --aga --dump out.ppm examples/mandelbrot.bas
+  AmigaBasic --check examples/structured_demo.bas
+  AmigaBasic --repl
+@endnode
+
+@node IDE "Native IDE Guide"
+The IDE provides a line-number-free List Window (top) and an Output/Immediate
+(Ok) Window (bottom), with GadTools menus, clickable toolbar, syntax
+highlighting, red breakpoint gutter, auto-indent, and 3 themes.
+
+Keys: F1/Help Online Help (context lookup under cursor), F5 Run,
+F6 Variables, F8 Step, F10 Output, Tab Switch Pane,
+Ctrl+N/O/S File, Ctrl+X/C/V Line Edit, Ctrl+F Find, Ctrl+B Breakpoint,
+Ctrl+G GitHub Pull, Ctrl+P GitHub Push, Ctrl+K GitHub Config,
+Ctrl+T Theme, Ctrl+Q Quit.
+
+Online Help covers all commands, functions, operators, types, and syntax.
+Use Up/Dn/PgUp/PgDn to browse, Tab/L/R for category, type to search,
+Enter to send to Ok pane, or run HELP [topic|category|ALL].
+
+GitHub uses REST API v3 over bsdsocket.library v4+ and AmiSSL v5/v4 (opened
+lazily on demand). Token is read from GITHUB_TOKEN/GH_TOKEN or configured in
+GitHub -> Configure... (saved to ENVARC:AmigaBasic_github.cfg or S:).
+@endnode
+
+@node LANG "Language Overview"
+Types: % (16-bit INT), & (32-bit LONG), ! (SINGLE), # (DOUBLE), $ (STRING).
+Structured: SUB/FUNCTION, SHARED, CONST, SELECT CASE, DO/LOOP, block IF,
+DIM lb TO ub, LBOUND/UBOUND, REM $INCLUDE:, sequential & random file I/O
+with big-endian MKI$/CVI, MKL$/CVL, MKS$/CVS, MKD$/CVD.
+@endnode
+
+@node GFX "Graphics & Objects"
+RTG uses cybergraphics.library v40+ (WritePixelArray ARGB).
+AGA uses LoadRGB32 and WriteChunkyPixels.
+Statements: SCREEN, WINDOW, PALETTE, COLOR, CLS, LOCATE, PSET, PRESET,
+LINE (B/BF), CIRCLE, PAINT, AREA/AREAFILL, SCROLL, GET/PUT, OBJECT.*.
+@endnode
+
+@node LIMITS "68060 Math, Audio & Speech"
+math68060.c computes SIN, COS, TAN, ATN, EXP, LOG, LOG10, SQR, and POW using
+only basic IEEE 754 FPU instructions (+, -, *, /, compare), avoiding 68881
+unimplemented transcendental traps on 68060 CPUs and emulators.
+
+Audio: BEEP, WAVE (SIN or custom array%), and SOUND (including SOUND WAIT /
+SOUND RESUME mixing) synthesize 16-bit 22,050 Hz PCM sent to ahi.device v4+.
+Speech: SAY (with optional 9-element mode array) uses narrator.device, and
+TRANSLATE$ uses translator.library with built-in phoneme rule fallback.
+If AHI/Narrator/Translator are absent, calls return cleanly without hanging.
+@endnode

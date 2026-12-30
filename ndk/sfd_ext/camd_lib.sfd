@@ -1,0 +1,56 @@
+==id $Id: camd_lib.sfd 40.1 2026/12/21 AmigaOS68k $
+==base _CamdBase
+==basetype struct Library *
+==libname camd.library
+==include <exec/types.h>
+==include <utility/tagitem.h>
+==include <midi/camd.h>
+==bias 30
+==public
+APTR LockCAMD(ULONG locknum) (d0)
+VOID UnlockCAMD(APTR lock) (a0)
+struct MidiNode *CreateMidiA(CONST struct TagItem *tags) (a0)
+==varargs
+struct MidiNode *CreateMidi(Tag tag1, ...) (a0)
+VOID DeleteMidi(struct MidiNode *mn) (a0)
+BOOL SetMidiAttrsA(struct MidiNode *mn, CONST struct TagItem *tags) (a0,a1)
+==varargs
+BOOL SetMidiAttrs(struct MidiNode *mn, Tag tag1, ...) (a0,a1)
+ULONG GetMidiAttrsA(struct MidiNode *mn, CONST struct TagItem *tags) (a0,a1)
+==varargs
+ULONG GetMidiAttrs(struct MidiNode *mn, Tag tag1, ...) (a0,a1)
+struct MidiNode *NextMidi(struct MidiNode *mn) (a0)
+struct MidiNode *FindMidi(CONST_STRPTR name) (a1)
+VOID FlushMidi(struct MidiNode *mn) (a0)
+struct MidiLink *AddMidiLinkA(struct MidiNode *mn, LONG type, CONST struct TagItem *tags) (a0,d0,a1)
+==varargs
+struct MidiLink *AddMidiLink(struct MidiNode *mn, LONG type, Tag tag1, ...) (a0,d0,a1)
+VOID RemoveMidiLink(struct MidiLink *ml) (a0)
+BOOL SetMidiLinkAttrsA(struct MidiLink *ml, CONST struct TagItem *tags) (a0,a1)
+==varargs
+BOOL SetMidiLinkAttrs(struct MidiLink *ml, Tag tag1, ...) (a0,a1)
+ULONG GetMidiLinkAttrsA(struct MidiLink *ml, CONST struct TagItem *tags) (a0,a1)
+==varargs
+ULONG GetMidiLinkAttrs(struct MidiLink *ml, Tag tag1, ...) (a0,a1)
+struct MidiLink *NextClusterLink(struct MidiCluster *mc, struct MidiLink *ml, LONG type) (a0,a1,d0)
+struct MidiLink *NextMidiLink(struct MidiNode *mn, struct MidiLink *ml, LONG type) (a0,a1,d0)
+BOOL MidiLinkConnected(struct MidiLink *ml) (a0)
+struct MidiCluster *NextCluster(struct MidiCluster *mc) (a0)
+struct MidiCluster *FindCluster(CONST_STRPTR name) (a1)
+VOID PutMidi(struct MidiLink *ml, LONG msgdata) (a0,d0)
+BOOL GetMidi(struct MidiNode *mn, MidiMsg *msg) (a0,a1)
+BOOL WaitMidi(struct MidiNode *mn, MidiMsg *msg) (a0,a1)
+VOID PutSysEx(struct MidiLink *ml, UBYTE *buffer) (a0,a1)
+ULONG GetSysEx(struct MidiNode *mn, UBYTE *buffer, ULONG length) (a0,a1,d0)
+ULONG QuerySysEx(struct MidiNode *mn) (a0)
+VOID SkipSysEx(struct MidiNode *mn) (a0)
+UBYTE GetMidiErr(struct MidiNode *mn) (a0)
+WORD MidiMsgType(MidiMsg *msg) (a0)
+WORD MidiMsgLen(ULONG status) (d0)
+VOID ParseMidi(struct MidiLink *ml, UBYTE *buffer, ULONG length) (a0,a1,d0)
+struct MidiDeviceData *OpenMidiDevice(UBYTE *name) (a0)
+VOID CloseMidiDevice(struct MidiDeviceData *mdd) (a0)
+int RethinkCAMD() ()
+VOID StartClusterNotify(struct ClusterNotifyNode *node) (a0)
+VOID EndClusterNotify(struct ClusterNotifyNode *node) (a0)
+==end

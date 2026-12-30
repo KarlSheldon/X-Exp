@@ -1,0 +1,32 @@
+==id $Id: miami_lib.sfd,v 13.5 2026-12-29 AmI x64 Exp $
+* "miami.library"
+==base _MiamiBase
+==bias 30
+==public
+==include <exec/types.h>
+==include <utility/tagitem.h>
+LONG MiamiSysCtl(STRPTR name, APTR oldp, ULONG *oldlenp, APTR newp, ULONG newlen) (a0,a1,a2,a3,d0)
+LONG MiamiSetSocksConn(APTR addr, LONG port) (a0,d0)
+LONG MiamiIsOnline(STRPTR ifname) (a0)
+VOID MiamiOnOffline(STRPTR ifname, LONG online) (a0,d0)
+LONG MiamiGetPid() ()
+ULONG MiamiGetCredentials() ()
+struct Library *MiamiOpenSSL(struct TagItem *tags) (a0)
+VOID MiamiCloseSSL() ()
+LONG MiamiSupportsIPV6() ()
+ULONG MiamiGetResOptions() ()
+VOID MiamiSetResOptions(ULONG opts) (d0)
+ULONG MiamiResGetOptions() ()
+VOID MiamiResSetOptions(ULONG opts) (d0)
+LONG MiamiGetHardwareLen(STRPTR ifname) (a0)
+ULONG MiamiGetUDPPorts() ()
+ULONG MiamiGetTCPPorts() ()
+ULONG MiamiGetIPAddr(STRPTR ifname) (a0)
+ULONG MiamiGetNetMask(STRPTR ifname) (a0)
+ULONG MiamiGetGateway(STRPTR ifname) (a0)
+LONG MiamiGetMACAddr(STRPTR ifname, UBYTE *mac) (a0,a1)
+ULONG MiamiGetDNS(LONG idx) (d0)
+LONG MiamiGetTraffic(STRPTR ifname, ULONG *rx_bytes, ULONG *tx_bytes, ULONG *rx_pkts, ULONG *tx_pkts) (a0,a1,a2,a3,d0)
+VOID MiamiDisallowDNS(LONG flag) (d0)
+ULONG MiamiGetVersion() ()
+==end

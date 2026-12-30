@@ -1,0 +1,8 @@
+build/
+dist/
+*.o
+*.ppm
+.DS_Store
+__pycache__/
+*.pyc
+.ABasiC_github.cfg

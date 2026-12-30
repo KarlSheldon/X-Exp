@@ -1,0 +1,10 @@
+build/
+dist/
+support/
+*.o
+*.ppm
+*.png
+*.BAK
+*.bak
+output.*
+MergedOutput.*

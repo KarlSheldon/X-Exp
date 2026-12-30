@@ -1,0 +1,21 @@
+; ** Clean-room AmI x64 v0.7 / AmigaOS 3.1/3.2 compatible include
+; ** File: devices/clipboard.i
+; ** For AmI x64 Asm 1.0 (MC68000-MC68060 + FPU + MMU)
+
+CBD_POST EQU 9
+CBD_CURRENTREADID EQU 10
+CBD_CURRENTWRITEID EQU 11
+CBD_CHANGEHOOK EQU 12
+cu_Node EQU 0
+cu_UnitNum EQU 14
+cu_SIZEOF EQU 18
+io_ClipID EQU 48
+IOCLIPREQ_SIZEOF EQU 52
+sm_Msg EQU 0
+sm_Unit EQU 20
+sm_ClipID EQU 22
+SATISFYMSG_SIZEOF EQU 26
+chm_Type EQU 0
+chm_ChangeCmd EQU 4
+chm_ClipID EQU 8
+CLIPHOOKMSG_SIZEOF EQU 12

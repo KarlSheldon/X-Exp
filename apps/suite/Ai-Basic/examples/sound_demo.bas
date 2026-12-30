@@ -1,0 +1,17 @@
+10 REM Sound & Speech Demo (WAVE, VOLUME, PERIOD, SOUND, AUDIO, TRANSLATE$, NARRATE)
+20 DIM W%(16)
+30 FOR I% = 0 TO 15
+40   W%(I%) = CINT(SIN(I% * PI / 8) * 120)
+50 NEXT I%
+60 WAVE 16, W%()
+70 DIM V%(4)
+80 V%(0) = 100 : V%(1) = 64 : V%(2) = -100 : V%(3) = 0
+90 VOLUME 2, V%()
+100 CH% = SOUND(1, 0, 4, 60, 254)
+110 PRINT "Assigned sound channel:"; CH%; "INPLAY="; INPLAY
+120 AUDIO 1, -1
+130 PH$ = TRANSLATE$("HELLO AMIGA BASIC WORLD")
+140 PRINT "Phonemes: "; PH$
+150 ST% = NARRATE(PH$)
+160 PRINT "Narrate status:"; ST%
+170 END

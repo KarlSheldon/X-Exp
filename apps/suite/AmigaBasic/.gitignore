@@ -1,0 +1,7 @@
+build/
+dist/
+*.o
+*.ppm
+__pycache__/
+*.pyc
+.AmigaBasic_github.cfg

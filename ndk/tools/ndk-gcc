@@ -1,0 +1,84 @@
+#!/bin/sh
+# AmigaOS68k GNU GCC 13.3.0 NDK wrapper (works both natively on AmigaOS68k and on cross-build host)
+# Usage:
+#   ndk-gcc [--posix] [--ndk=DIR] [--cc=GCC] [--elf2hunk=BIN] [-I...] [-D...] -o out input.c [more...]
+
+export PATH="/usr/local/bin:/usr/bin:/bin:/sys/NDK/Tools:${PATH:-/usr/bin:/bin}"
+POSIX_MODE=0
+NDK_DIR="${NDK:-/sys/NDK}"
+CC_BIN=""
+ELF2HUNK_BIN=""
+OUT_FILE=""
+OPT_FLAG="-Os"
+ARGS=""
+EXPECT_OUT=0
+
+while [ $# -gt 0 ]; do
+    a="$1"
+    shift
+    if [ "$EXPECT_OUT" -eq 1 ]; then
+        OUT_FILE="$a"
+        EXPECT_OUT=0
+        continue
+    fi
+    case "$a" in
+        --posix) POSIX_MODE=1 ;;
+        --ndk=*) NDK_DIR="${a#--ndk=}" ;;
+        --cc=*) CC_BIN="${a#--cc=}" ;;
+        --elf2hunk=*) ELF2HUNK_BIN="${a#--elf2hunk=}" ;;
+        -o) EXPECT_OUT=1 ;;
+        -o*) OUT_FILE="${a#-o}" ;;
+        -O*)
+            OPT_FLAG=""
+            ARGS="$ARGS '$a'"
+            ;;
+        *)
+            case "$a" in
+                *\'*)
+                    q=$(printf "%s" "$a" | sed "s/'/'\\\\''/g")
+                    ARGS="$ARGS '$q'"
+                    ;;
+                *)
+                    ARGS="$ARGS '$a'"
+                    ;;
+            esac
+            ;;
+    esac
+done
+
+if [ -z "$CC_BIN" ]; then
+    if command -v m68k-linux-gnu-gcc >/dev/null 2>&1; then
+        CC_BIN="m68k-linux-gnu-gcc"
+    elif command -v gcc >/dev/null 2>&1; then
+        CC_BIN="gcc"
+    else
+        echo "ndk-gcc: no m68k gcc found" >&2
+        exit 1
+    fi
+fi
+
+if [ -z "$ELF2HUNK_BIN" ]; then
+    if command -v elf2hunk >/dev/null 2>&1; then
+        ELF2HUNK_BIN="elf2hunk"
+    elif [ -x "$NDK_DIR/Tools/elf2hunk" ]; then
+        ELF2HUNK_BIN="$NDK_DIR/Tools/elf2hunk"
+    else
+        ELF2HUNK_BIN="elf2hunk"
+    fi
+fi
+
+if [ -z "$OUT_FILE" ]; then
+    echo "ndk-gcc: missing -o <output>" >&2
+    exit 1
+fi
+
+if [ "$POSIX_MODE" -eq 1 ]; then
+    eval "exec \"$CC_BIN\" -m68060 -O2 -D__AMIGAOS68K_POSIX__ -I\"$NDK_DIR/Include_H\" $ARGS -L\"$NDK_DIR/Lib\" -lamiga_elf -o \"$OUT_FILE\""
+else
+    TMP_ELF="${OUT_FILE}.elf.tmp"
+    trap 'rm -f "$TMP_ELF"' EXIT
+    eval "\"$CC_BIN\" -m68060 $OPT_FLAG -ffreestanding -fno-pic -fno-pie -fno-common -fno-stack-protector -nostdlib -I\"$NDK_DIR/Include_H\" -Wl,-q -T \"$NDK_DIR/Lib/amiga_hunk.ld\" \"$NDK_DIR/Lib/crt0_amiga.o\" $ARGS -L\"$NDK_DIR/Lib\" -Wl,--start-group -lamiga -lauto -lnix_amiga -lclassact -lmui -Wl,--end-group -lgcc -o \"$TMP_ELF\"" || exit $?
+    "$ELF2HUNK_BIN" "$TMP_ELF" "$OUT_FILE" || exit $?
+    rm -f "$TMP_ELF"
+    trap - EXIT
+fi
