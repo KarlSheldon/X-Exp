@@ -361,6 +361,26 @@ int mesa_bridge_x11wl_blit_be(uint8_t *dst_be, uint32_t dst_w, uint32_t dst_h,
     return 0;
 }
 
+#include "smp_pool.h"
+
+typedef struct {
+    uint8_t *color_be;
+    uint8_t *zbuf_be;
+    uint32_t w, stride_px, be_c, be_z;
+} mb_clear_ctx_t;
+
+static void mb_clear_slice(uint32_t y0, uint32_t y1, void *vctx) {
+    const mb_clear_ctx_t *c = (const mb_clear_ctx_t *)vctx;
+    for (uint32_t y = y0; y < y1; y++) {
+        uint32_t *crow = (uint32_t *)(c->color_be + (size_t)y * c->stride_px * 4U);
+        for (uint32_t x = 0; x < c->w; x++) crow[x] = c->be_c;
+        if (c->zbuf_be) {
+            uint32_t *zrow = (uint32_t *)(c->zbuf_be + (size_t)y * c->stride_px * 4U);
+            for (uint32_t x = 0; x < c->w; x++) zrow[x] = c->be_z;
+        }
+    }
+}
+
 int mesa_bridge_clear_argb_be(uint8_t *color_be, uint8_t *zbuf_be,
                               uint32_t w, uint32_t h, uint32_t stride_px,
                               uint32_t argb, uint32_t clear_z, bool is_vk) {
@@ -375,13 +395,11 @@ int mesa_bridge_clear_argb_be(uint8_t *color_be, uint8_t *zbuf_be,
 
     uint32_t be_c = ((uint32_t)cb3 << 24) | ((uint32_t)cb2 << 16) | ((uint32_t)cb1 << 8) | cb0;
     uint32_t be_z = ((uint32_t)zb3 << 24) | ((uint32_t)zb2 << 16) | ((uint32_t)zb1 << 8) | zb0;
-    for (uint32_t y = 0; y < h; y++) {
-        uint32_t *crow = (uint32_t *)(color_be + (size_t)y * stride_px * 4U);
-        for (uint32_t x = 0; x < w; x++) crow[x] = be_c;
-        if (zbuf_be) {
-            uint32_t *zrow = (uint32_t *)(zbuf_be + (size_t)y * stride_px * 4U);
-            for (uint32_t x = 0; x < w; x++) zrow[x] = be_z;
-        }
+    mb_clear_ctx_t ctx = { color_be, zbuf_be, w, stride_px, be_c, be_z };
+    if ((uint64_t)w * (uint64_t)h >= 16384ULL && h >= 16U) {
+        smp_parallel_for(h, 8U, mb_clear_slice, &ctx);
+    } else {
+        mb_clear_slice(0U, h, &ctx);
     }
     bool hw = mb_emit_vendor_fill(0, 0, w, h, stride_px, argb);
     if (hw) g_mesa.hw_ops++; else g_mesa.sw_ops++;
@@ -417,6 +435,80 @@ static inline int64_t mb_edge(int32_t ax, int32_t ay, int32_t bx, int32_t by, in
     return (int64_t)(px - ax) * (int64_t)(by - ay) - (int64_t)(py - ay) * (int64_t)(bx - ax);
 }
 
+typedef struct {
+    uint8_t *color_be, *zbuf_be;
+    uint32_t stride_px;
+    int32_t  minx, maxx, miny;
+    int64_t  area, w0_base, w1_base, w2_base;
+    int64_t  dx0, dy0, dx1, dy1, dx2, dy2;
+    int64_t  a0, r0, g0, b0, a1, r1, g1, b1, a2, r2, g2, b2;
+    uint32_t sz0, sz1, sz2;
+    bool     ztest, zwrite, gouraud, blend;
+    volatile uint64_t px_drawn;
+} mb_tri_ctx_t;
+
+static void mb_tri_slice(uint32_t r0, uint32_t r1, void *vctx) {
+    mb_tri_ctx_t *t = (mb_tri_ctx_t *)vctx;
+    int64_t w0_row = t->w0_base + (int64_t)r0 * t->dy0;
+    int64_t w1_row = t->w1_base + (int64_t)r0 * t->dy1;
+    int64_t w2_row = t->w2_base + (int64_t)r0 * t->dy2;
+    uint64_t drawn = 0ULL;
+    for (uint32_t ry = r0; ry < r1; ry++) {
+        int32_t y = t->miny + (int32_t)ry;
+        int64_t w0 = w0_row, w1 = w1_row, w2 = w2_row;
+        uint8_t *crow = t->color_be + (size_t)y * t->stride_px * 4U + (size_t)t->minx * 4U;
+        uint8_t *zrow = t->zbuf_be ? (t->zbuf_be + (size_t)y * t->stride_px * 4U + (size_t)t->minx * 4U) : NULL;
+        for (int32_t x = t->minx; x <= t->maxx; x++, crow += 4) {
+            if (w0 >= 0 && w1 >= 0 && w2 >= 0) {
+                uint32_t z = (uint32_t)((w0 * (int64_t)t->sz0 +
+                                         w1 * (int64_t)t->sz1 +
+                                         w2 * (int64_t)t->sz2) / t->area);
+                if (t->ztest) {
+                    uint32_t old_z = mb_rd_be32(zrow);
+                    if (z >= old_z) {
+                        w0 += t->dx0; w1 += t->dx1; w2 += t->dx2;
+                        if (zrow) zrow += 4;
+                        continue;
+                    }
+                }
+                if (t->zwrite) mb_wr_be32(zrow, z);
+
+                uint32_t rr, gg, bb, aa;
+                if (t->gouraud) {
+                    aa = (uint32_t)((w0 * t->a0 + w1 * t->a1 + w2 * t->a2) / t->area);
+                    rr = (uint32_t)((w0 * t->r0 + w1 * t->r1 + w2 * t->r2) / t->area);
+                    gg = (uint32_t)((w0 * t->g0 + w1 * t->g1 + w2 * t->g2) / t->area);
+                    bb = (uint32_t)((w0 * t->b0 + w1 * t->b1 + w2 * t->b2) / t->area);
+                } else {
+                    aa = (uint32_t)t->a0; rr = (uint32_t)t->r0; gg = (uint32_t)t->g0; bb = (uint32_t)t->b0;
+                }
+                if (aa > 255U) aa = 255U;
+                if (rr > 255U) rr = 255U;
+                if (gg > 255U) gg = 255U;
+                if (bb > 255U) bb = 255U;
+
+                if (t->blend && aa < 255U) {
+                    uint32_t ia = 255U - aa;
+                    uint32_t dr = crow[1], dg = crow[2], db = crow[3];
+                    rr = (rr * aa + dr * ia) / 255U;
+                    gg = (gg * aa + dg * ia) / 255U;
+                    bb = (bb * aa + db * ia) / 255U;
+                    aa = 255U;
+                }
+                crow[0] = (uint8_t)aa;
+                crow[1] = (uint8_t)rr;
+                crow[2] = (uint8_t)gg;
+                crow[3] = (uint8_t)bb;
+                drawn++;
+            }
+            w0 += t->dx0; w1 += t->dx1; w2 += t->dx2;
+            if (zrow) zrow += 4;
+        }
+        w0_row += t->dy0; w1_row += t->dy1; w2_row += t->dy2;
+    }
+    __sync_add_and_fetch(&t->px_drawn, drawn);
+}
+
 static void mb_raster_tri(uint8_t *color_be, uint8_t *zbuf_be,
                           uint32_t w, uint32_t h, uint32_t stride_px,
                           const mesa_vtx_pkt_t v[3], uint32_t state_flags) {
@@ -439,88 +531,49 @@ static void mb_raster_tri(uint8_t *color_be, uint8_t *zbuf_be,
     if (maxy >= (int32_t)h) maxy = (int32_t)h - 1;
     if (minx > maxx || miny > maxy) return;
 
-    bool ztest   = (state_flags & MESA_TRI_ZTEST) != 0U && zbuf_be != NULL;
-    bool zwrite  = (state_flags & MESA_TRI_ZWRITE) != 0U && zbuf_be != NULL;
-    bool gouraud = (state_flags & MESA_TRI_GOURAUD) != 0U;
-    bool blend   = (state_flags & MESA_TRI_BLEND) != 0U;
+    mb_tri_ctx_t t;
+    t.color_be  = color_be;
+    t.zbuf_be   = zbuf_be;
+    t.stride_px = stride_px;
+    t.minx = minx; t.maxx = maxx; t.miny = miny;
+    t.area = area;
+    t.ztest   = (state_flags & MESA_TRI_ZTEST) != 0U && zbuf_be != NULL;
+    t.zwrite  = (state_flags & MESA_TRI_ZWRITE) != 0U && zbuf_be != NULL;
+    t.gouraud = (state_flags & MESA_TRI_GOURAUD) != 0U;
+    t.blend   = (state_flags & MESA_TRI_BLEND) != 0U;
+    t.a0 = (int64_t)((v[0].argb >> 24) & 0xFFU);
+    t.r0 = (int64_t)((v[0].argb >> 16) & 0xFFU);
+    t.g0 = (int64_t)((v[0].argb >> 8)  & 0xFFU);
+    t.b0 = (int64_t)( v[0].argb        & 0xFFU);
+    t.a1 = (int64_t)((v[1].argb >> 24) & 0xFFU);
+    t.r1 = (int64_t)((v[1].argb >> 16) & 0xFFU);
+    t.g1 = (int64_t)((v[1].argb >> 8)  & 0xFFU);
+    t.b1 = (int64_t)( v[1].argb        & 0xFFU);
+    t.a2 = (int64_t)((v[2].argb >> 24) & 0xFFU);
+    t.r2 = (int64_t)((v[2].argb >> 16) & 0xFFU);
+    t.g2 = (int64_t)((v[2].argb >> 8)  & 0xFFU);
+    t.b2 = (int64_t)( v[2].argb        & 0xFFU);
+    t.sz0 = v[0].sz; t.sz1 = v[1].sz; t.sz2 = v[2].sz;
 
-    int64_t a0 = (int64_t)((v[0].argb >> 24) & 0xFFU);
-    int64_t r0 = (int64_t)((v[0].argb >> 16) & 0xFFU);
-    int64_t g0 = (int64_t)((v[0].argb >> 8)  & 0xFFU);
-    int64_t b0 = (int64_t)( v[0].argb        & 0xFFU);
-    int64_t a1 = (int64_t)((v[1].argb >> 24) & 0xFFU);
-    int64_t r1 = (int64_t)((v[1].argb >> 16) & 0xFFU);
-    int64_t g1 = (int64_t)((v[1].argb >> 8)  & 0xFFU);
-    int64_t b1 = (int64_t)( v[1].argb        & 0xFFU);
-    int64_t a2 = (int64_t)((v[2].argb >> 24) & 0xFFU);
-    int64_t r2 = (int64_t)((v[2].argb >> 16) & 0xFFU);
-    int64_t g2 = (int64_t)((v[2].argb >> 8)  & 0xFFU);
-    int64_t b2 = (int64_t)( v[2].argb        & 0xFFU);
+    t.dx0 = v[2].sy - v[1].sy; t.dy0 = -(v[2].sx - v[1].sx);
+    t.dx1 = v[0].sy - v[2].sy; t.dy1 = -(v[0].sx - v[2].sx);
+    t.dx2 = v[1].sy - v[0].sy; t.dy2 = -(v[1].sx - v[0].sx);
+    if (flip) { t.dx0 = -t.dx0; t.dy0 = -t.dy0; t.dx1 = -t.dx1; t.dy1 = -t.dy1; t.dx2 = -t.dx2; t.dy2 = -t.dy2; }
 
-    int64_t dx0 = v[2].sy - v[1].sy, dy0 = -(v[2].sx - v[1].sx);
-    int64_t dx1 = v[0].sy - v[2].sy, dy1 = -(v[0].sx - v[2].sx);
-    int64_t dx2 = v[1].sy - v[0].sy, dy2 = -(v[1].sx - v[0].sx);
-    if (flip) { dx0 = -dx0; dy0 = -dy0; dx1 = -dx1; dy1 = -dy1; dx2 = -dx2; dy2 = -dy2; }
+    t.w0_base = mb_edge(v[1].sx, v[1].sy, v[2].sx, v[2].sy, minx, miny);
+    t.w1_base = mb_edge(v[2].sx, v[2].sy, v[0].sx, v[0].sy, minx, miny);
+    t.w2_base = mb_edge(v[0].sx, v[0].sy, v[1].sx, v[1].sy, minx, miny);
+    if (flip) { t.w0_base = -t.w0_base; t.w1_base = -t.w1_base; t.w2_base = -t.w2_base; }
+    t.px_drawn = 0ULL;
 
-    int64_t w0_row = mb_edge(v[1].sx, v[1].sy, v[2].sx, v[2].sy, minx, miny);
-    int64_t w1_row = mb_edge(v[2].sx, v[2].sy, v[0].sx, v[0].sy, minx, miny);
-    int64_t w2_row = mb_edge(v[0].sx, v[0].sy, v[1].sx, v[1].sy, minx, miny);
-    if (flip) { w0_row = -w0_row; w1_row = -w1_row; w2_row = -w2_row; }
-
-    uint64_t px_drawn = 0;
-    for (int32_t y = miny; y <= maxy; y++) {
-        int64_t w0 = w0_row, w1 = w1_row, w2 = w2_row;
-        uint8_t *crow = color_be + (size_t)y * stride_px * 4U + (size_t)minx * 4U;
-        uint8_t *zrow = zbuf_be ? (zbuf_be + (size_t)y * stride_px * 4U + (size_t)minx * 4U) : NULL;
-        for (int32_t x = minx; x <= maxx; x++, crow += 4) {
-            if (w0 >= 0 && w1 >= 0 && w2 >= 0) {
-                uint32_t z = (uint32_t)((w0 * (int64_t)v[0].sz +
-                                         w1 * (int64_t)v[1].sz +
-                                         w2 * (int64_t)v[2].sz) / area);
-                if (ztest) {
-                    uint32_t old_z = mb_rd_be32(zrow);
-                    if (z >= old_z) {
-                        w0 += dx0; w1 += dx1; w2 += dx2;
-                        if (zrow) zrow += 4;
-                        continue;
-                    }
-                }
-                if (zwrite) mb_wr_be32(zrow, z);
-
-                uint32_t rr, gg, bb, aa;
-                if (gouraud) {
-                    aa = (uint32_t)((w0 * a0 + w1 * a1 + w2 * a2) / area);
-                    rr = (uint32_t)((w0 * r0 + w1 * r1 + w2 * r2) / area);
-                    gg = (uint32_t)((w0 * g0 + w1 * g1 + w2 * g2) / area);
-                    bb = (uint32_t)((w0 * b0 + w1 * b1 + w2 * b2) / area);
-                } else {
-                    aa = (uint32_t)a0; rr = (uint32_t)r0; gg = (uint32_t)g0; bb = (uint32_t)b0;
-                }
-                if (aa > 255U) aa = 255U;
-                if (rr > 255U) rr = 255U;
-                if (gg > 255U) gg = 255U;
-                if (bb > 255U) bb = 255U;
-
-                if (blend && aa < 255U) {
-                    uint32_t ia = 255U - aa;
-                    uint32_t dr = crow[1], dg = crow[2], db = crow[3];
-                    rr = (rr * aa + dr * ia) / 255U;
-                    gg = (gg * aa + dg * ia) / 255U;
-                    bb = (bb * aa + db * ia) / 255U;
-                    aa = 255U;
-                }
-                crow[0] = (uint8_t)aa;
-                crow[1] = (uint8_t)rr;
-                crow[2] = (uint8_t)gg;
-                crow[3] = (uint8_t)bb;
-                px_drawn++;
-            }
-            w0 += dx0; w1 += dx1; w2 += dx2;
-            if (zrow) zrow += 4;
-        }
-        w0_row += dy0; w1_row += dy1; w2_row += dy2;
+    uint32_t bh = (uint32_t)(maxy - miny + 1);
+    uint32_t bw = (uint32_t)(maxx - minx + 1);
+    if (bh >= 32U && (uint64_t)bw * (uint64_t)bh >= 16384ULL) {
+        smp_parallel_for(bh, 16U, mb_tri_slice, &t);
+    } else {
+        mb_tri_slice(0U, bh, &t);
     }
-    g_mesa.pixels += px_drawn;
+    g_mesa.pixels += t.px_drawn;
 }
 
 int mesa_bridge_draw_tris_be(uint8_t *color_be, uint8_t *zbuf_be,

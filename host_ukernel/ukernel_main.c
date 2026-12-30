@@ -40,7 +40,6 @@ void ukernel_main(BootInfo *bi) {
     apic_init();
     timer_init(100);
     sched_init();
-    smp_init();
     hid_init();
     kmod_init_subsystem();
 
@@ -99,11 +98,13 @@ void ukernel_main(BootInfo *bi) {
                     gi->active_driver, gi->chip_name, gi->vram_mb, gi->caps,
                     (gi->caps & GPU_CAP_WC_VRAM) ? "ON" : "OFF");
         }
+        smp_init();
         extern void mesa_bridge_init(void);
         mesa_bridge_init();
         extern void xexp_bridge_init(void);
         xexp_bridge_init();
-        kprintf("[XEXP] Native x86_64 bridge online @ 0xFF012000 (Intuition + DataTypes + Web accel ON)\n");
+        kprintf("[XEXP] Native x86_64 bridge online @ 0xFF012000 (Intuition + DataTypes + Web + SMP=%u)\n",
+                smp_online_cpus());
     }
 
     char line[128];

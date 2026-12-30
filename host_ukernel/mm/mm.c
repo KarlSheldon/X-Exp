@@ -371,6 +371,8 @@ void vmm_init(const BootInfo *bi) {
     }
 }
 
+static volatile uint32_t g_vmm_tlb_gen = 1U;
+
 void vmm_map_page(uint64_t virt, uint64_t phys, uint64_t flags) {
     uint64_t f = spin_lock_irqsave(&g_vmm_lock);
     size_t i4 = (virt >> 39) & 0x1FF;
@@ -385,6 +387,7 @@ void vmm_map_page(uint64_t virt, uint64_t phys, uint64_t flags) {
             if (pt) {
                 pt[i1] = (phys & ~0xFFFULL) | flags | VMM_PRESENT;
                 __asm__ volatile("invlpg (%0)" : : "r"(virt) : "memory");
+                __sync_add_and_fetch(&g_vmm_tlb_gen, 1U);
             }
         }
     }
@@ -398,10 +401,28 @@ void vmm_map_mmio(uint64_t phys, uint64_t size) {
     for (uint64_t p = start; p < end; p += 4096ULL) {
         vmm_map_page(p, p, VMM_WRITABLE | VMM_PCD | VMM_PWT);
     }
+    __sync_add_and_fetch(&g_vmm_tlb_gen, 1U);
 }
 
 bool vmm_has_pat_wc(void) {
     return g_pat_wc;
+}
+
+uint64_t vmm_pml4_phys(void) {
+    return (uint64_t)(uintptr_t)g_pml4;
+}
+
+void vmm_sync_pat_ap(void) {
+    uint32_t a = 1U, b = 0, c = 0, d = 0;
+    __asm__ volatile("cpuid" : "+a"(a), "=b"(b), "=c"(c), "=d"(d));
+    if (!((d >> 16) & 1U)) return;
+    uint64_t pat = rdmsr(0x277U);
+    pat = (pat & ~(0xFFULL << 32)) | (0x01ULL << 32);
+    wrmsr(0x277U, pat);
+}
+
+uint32_t vmm_tlb_gen(void) {
+    return g_vmm_tlb_gen;
 }
 
 bool vmm_map_wc(uint64_t phys, uint64_t size) {
@@ -416,6 +437,7 @@ bool vmm_map_wc(uint64_t phys, uint64_t size) {
     }
     /* Flush full TLB so split 2 MiB huge-page entries are replaced cleanly */
     write_cr3(read_cr3());
+    __sync_add_and_fetch(&g_vmm_tlb_gen, 1U);
     return g_pat_wc;
 }
 

@@ -3,6 +3,7 @@
 #include "datatypes/datatypes.h"
 #include "libraries/diskfont.h"
 #include "utility/date.h"
+#include "xexp_guest.h"
 
 /* Complete Clean-Room AmigaDOS 3.1/3.2 Shell, Variable/Backtick Expansion,
  * Universal Redirection, Pipelines, Aliases, Resident Table, Search Path,
@@ -1745,6 +1746,101 @@ static int c_mount(const char *args) {
     return not_found ? 5 : 0;
 }
 
+extern void wb_mt_get_stats(uint32_t *out_active, uint32_t *out_jobs,
+                            uint32_t *out_scans, uint32_t *out_cmds);
+extern ULONG intuition_coalesced_count(void);
+
+static int cmd_xexp(const char *args) {
+    while (args && (*args == ' ' || *args == '\t')) args++;
+    if (xexp_r32(KPV_XEXP_MAGIC) != KPV_XEXP_MAGIC_VAL) {
+        kcon_puts("X-Exp native x86_64 bridge not present.\n");
+        return 10;
+    }
+    char tok[32], tok2[32];
+    size_t ti = 0, t2 = 0;
+    const char *p = args ? args : "";
+    while (*p && *p != ' ' && *p != '\t' && ti + 1 < sizeof(tok)) tok[ti++] = *p++;
+    tok[ti] = '\0';
+    while (*p == ' ' || *p == '\t') p++;
+    while (*p && *p != ' ' && *p != '\t' && t2 + 1 < sizeof(tok2)) tok2[t2++] = *p++;
+    tok2[t2] = '\0';
+
+    if (k68_stricmp(tok, "RESET") == 0) {
+        xexp_w32(KPV_XEXP_CMD, XEXP_OP_RESET_STATS);
+        kcon_puts("X-Exp bridge & SMP telemetry reset.\n");
+        return 0;
+    }
+    if (k68_stricmp(tok, "SMP") == 0 && tok2[0]) {
+        uint32_t f = xexp_r32(KPV_XEXP_FLAGS);
+        if (k68_stricmp(tok2, "ON") == 0 || k68_stricmp(tok2, "1") == 0) f |= XEXP_CAP_SMP;
+        else if (k68_stricmp(tok2, "OFF") == 0 || k68_stricmp(tok2, "0") == 0) f &= ~XEXP_CAP_SMP;
+        else { kcon_puts("Usage: XEXP SMP ON|OFF\n"); return 10; }
+        xexp_w32(KPV_XEXP_FLAGS, f);
+        char b[96];
+        k68_snprintf(b, sizeof(b), "X-Exp SMP parallel kernels: %s\n", (f & XEXP_CAP_SMP) ? "ON" : "OFF");
+        kcon_puts(b);
+        return 0;
+    }
+    if (k68_stricmp(tok, "ASYNCFB") == 0 && tok2[0]) {
+        uint32_t f = xexp_r32(KPV_XEXP_FLAGS);
+        if (k68_stricmp(tok2, "ON") == 0 || k68_stricmp(tok2, "1") == 0) f |= XEXP_CAP_ASYNC_FB;
+        else if (k68_stricmp(tok2, "OFF") == 0 || k68_stricmp(tok2, "0") == 0) f &= ~XEXP_CAP_ASYNC_FB;
+        else { kcon_puts("Usage: XEXP ASYNCFB ON|OFF\n"); return 10; }
+        xexp_w32(KPV_XEXP_FLAGS, f);
+        char b[96];
+        k68_snprintf(b, sizeof(b), "X-Exp Async AP Framebuffer: %s\n", (f & XEXP_CAP_ASYNC_FB) ? "ON" : "OFF");
+        kcon_puts(b);
+        return 0;
+    }
+    if (k68_stricmp(tok, "BENCH") == 0) {
+        uint32_t out[4] = { 0, 0, 0, 100 };
+        uint32_t ratio = xexp_k_call(XEXP_OP_SMP_BENCH, NULL, out, 0,0,0,0,0,0,0,0);
+        if (out[0] == 0U) { out[0] = xexp_r32(KPV_XEXP_SMP_CORES); out[3] = ratio; }
+        char b[192];
+        k68_snprintf(b, sizeof(b),
+                     "X-Exp 512x512x8 Bench (grad+blend+bilinear+blur):\n"
+                     "  Cores online : %u (AP workers: %u)\n"
+                     "  Single-core  : %u us\n"
+                     "  Multi-core   : %u us\n"
+                     "  Speedup      : %u.%02ux\n",
+                     out[0], xexp_r32(KPV_XEXP_SMP_WORKERS),
+                     out[1], out[2], out[3] / 100U, out[3] % 100U);
+        kcon_puts(b);
+        return 0;
+    }
+
+    uint32_t cores   = xexp_r32(KPV_XEXP_SMP_CORES);
+    uint32_t workers = xexp_r32(KPV_XEXP_SMP_WORKERS);
+    uint32_t flags   = xexp_r32(KPV_XEXP_FLAGS);
+    uint32_t ci      = xexp_r32(KPV_XEXP_CNT_INTUITION);
+    uint32_t cd      = xexp_r32(KPV_XEXP_CNT_DATATYPES);
+    uint32_t cw      = xexp_r32(KPV_XEXP_CNT_WEB);
+    uint32_t par     = xexp_r32(KPV_XEXP_SMP_PAR_JOBS);
+    uint32_t slices  = xexp_r32(KPV_XEXP_SMP_SLICES);
+    uint32_t afb     = xexp_r32(KPV_XEXP_SMP_ASYNC_FB);
+    uint32_t mt_on = 0, mt_jobs = 0, mt_scans = 0, mt_cmds = 0;
+    wb_mt_get_stats(&mt_on, &mt_jobs, &mt_scans, &mt_cmds);
+    char b[384];
+    k68_snprintf(b, sizeof(b),
+                 "X-Exp x86_64 Bridge & Multi-Core Status\n"
+                 "  CPU Cores    : %u online (%u AP worker(s))\n"
+                 "  Flags        : 0x%02x [INT=%s DT=%s WEB=%s SMP=%s ASYNCFB=%s]\n"
+                 "  Offload Ops  : Intuition=%u  DataTypes=%u  Web=%u\n"
+                 "  SMP Dispatch : ParallelJobs=%u  APSlices=%u  AsyncFB=%u\n"
+                 "  Workbench MT : %s  WorkerJobs=%u  DrawerScans=%u  AsyncCmds=%u  Coalesced=%u\n",
+                 cores, workers, flags,
+                 (flags & XEXP_CAP_INTUITION) ? "ON" : "OFF",
+                 (flags & XEXP_CAP_DATATYPES) ? "ON" : "OFF",
+                 (flags & XEXP_CAP_WEB)       ? "ON" : "OFF",
+                 (flags & XEXP_CAP_SMP)       ? "ON" : "OFF",
+                 (flags & XEXP_CAP_ASYNC_FB)  ? "ON" : "OFF",
+                 ci, cd, cw, par, slices, afb,
+                 mt_on ? "ON" : "OFF", mt_jobs, mt_scans, mt_cmds,
+                 (uint32_t)intuition_coalesced_count());
+    kcon_puts(b);
+    return 0;
+}
+
 extern int cmd_ifconfig(const char *);
 extern int cmd_ping(const char *);
 extern int cmd_netstat(const char *);
@@ -1869,7 +1965,7 @@ static const struct { const char *name; int (*fn)(const char *); } g_cmd_disp[] 
     { "AMITELNET", cmd_amitelnet }, { "AMIGAFTP60", cmd_amigaftp60 },
     { "AMIJS", cmd_amijs }, { "AMIWORK", cmd_amiwork }, { "AMIGAMARKDOWN", cmd_amigamarkdown },
     { "AMIGAJSON", cmd_amigajson }, { "AMIGAPDF", cmd_amigapdf }, { "AMIDOCK", cmd_amidock },
-    { "SYSSPEED", cmd_sysspeed }, { "AMINETSEARCH", cmd_aminetsearch },
+    { "SYSSPEED", cmd_sysspeed }, { "XEXP", cmd_xexp }, { "AMINETSEARCH", cmd_aminetsearch },
     { "AIXDEV", cmd_aixdev }, { "AIXASM", cmd_aixasm }, { "ASM60", cmd_aixasm },
     { "DISASM60", cmd_aixasm }, { "AIXMON", cmd_aixasm }, { "MONITOR", cmd_aixasm },
     { "HUNKVIEW", cmd_aixasm }, { "AIXHELP", cmd_aixhelp },

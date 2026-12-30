@@ -42,17 +42,27 @@ extern "C" {
 #define PV_XEXP_CNT_WEB         0x48U
 #define PV_XEXP_PX_TOTAL_LO     0x4CU
 #define PV_XEXP_BYTES_TOTAL_LO  0x50U
+#define PV_XEXP_SMP_CORES       0x54U
+#define PV_XEXP_SMP_WORKERS     0x58U
+#define PV_XEXP_SMP_PAR_JOBS    0x5CU
+#define PV_XEXP_SMP_ASYNC_FB    0x60U
+#define PV_XEXP_SMP_SLICES      0x64U
 
 /* Capability / runtime enable bits */
 #define XEXP_CAP_INTUITION      (1U << 0)
 #define XEXP_CAP_DATATYPES      (1U << 1)
 #define XEXP_CAP_WEB            (1U << 2)
 #define XEXP_CAP_STATS          (1U << 3)
-#define XEXP_CAP_ALL            (XEXP_CAP_INTUITION | XEXP_CAP_DATATYPES | XEXP_CAP_WEB | XEXP_CAP_STATS)
+#define XEXP_CAP_SMP            (1U << 4)
+#define XEXP_CAP_ASYNC_FB       (1U << 5)
+#define XEXP_CAP_ALL            (XEXP_CAP_INTUITION | XEXP_CAP_DATATYPES | XEXP_CAP_WEB | \
+                                 XEXP_CAP_STATS | XEXP_CAP_SMP | XEXP_CAP_ASYNC_FB)
 
 /* Command opcodes */
 #define XEXP_OP_PING            0x01U
 #define XEXP_OP_RESET_STATS     0x02U
+#define XEXP_OP_FENCE           0x03U
+#define XEXP_OP_SMP_BENCH       0x04U /* dst=optional 4x u32[cores,single_us,multi_us,ratio_x100] -> res=ratio_x100 */
 
 /* Intuition / Graphics acceleration */
 #define XEXP_OP_FILL_RECT       0x10U /* dst=argb_fb, a0=pitch_px, a1=x, a2=y, a3=w, a4=h, a5=color */
@@ -125,6 +135,8 @@ uint32_t xexp_exec_web_find_char(const uint8_t *src, uint32_t len, uint8_t ch);
 uint32_t xexp_exec_web_find_substr(const uint8_t *hay, uint32_t hay_len, const uint8_t *needle, uint32_t nlen, int ci);
 int xexp_exec_web_blit_alpha_op(const uint8_t *src, uint8_t *dst, uint32_t npix, uint32_t opacity);
 int xexp_exec_web_box_blur_h(const uint8_t *src, uint8_t *dst, uint32_t w, uint32_t h, uint32_t radius);
+uint32_t xexp_exec_smp_bench(uint8_t *buf_a, uint8_t *buf_b, uint32_t w, uint32_t h,
+                             uint32_t *out_single_us, uint32_t *out_multi_us);
 
 #ifdef __cplusplus
 }

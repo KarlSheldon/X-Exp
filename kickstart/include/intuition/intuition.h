@@ -645,6 +645,9 @@ ULONG DoGadgetMethodA(struct Gadget *gad, struct Window *win, APTR req, APTR mes
 struct Screen *intuition_get_wb_screen(void);
 struct Window *intuition_active_window(void);
 void intuition_redraw_all(void);
+void intuition_request_redraw(void);
+void intuition_flush_redraw(BOOL force);
+ULONG intuition_coalesced_count(void);
 void intuition_redraw_window(struct Window *win);
 void intuition_draw_sys_image(struct RastPort *rp, int id, LONG x, LONG y, LONG w, LONG h, BOOL pressed);
 void intuition_draw_pointer(BOOL busy);

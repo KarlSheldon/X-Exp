@@ -147,6 +147,9 @@ void vmm_map_page(uint64_t virt, uint64_t phys, uint64_t flags);
 void vmm_map_mmio(uint64_t phys, uint64_t size);
 bool vmm_map_wc(uint64_t phys, uint64_t size);
 bool vmm_has_pat_wc(void);
+uint64_t vmm_pml4_phys(void);
+void vmm_sync_pat_ap(void);
+uint32_t vmm_tlb_gen(void);
 
 void  heap_init(void);
 void *kmalloc(size_t size);
@@ -156,7 +159,9 @@ void *dma_alloc_coherent(size_t size, uint64_t *out_phys);
 
 /* Arch: GDT / IDT / ACPI / APIC / Timer / SMP */
 void gdt_init(void);
+void gdt_load_ap(uint32_t cpu_slot);
 void idt_init(void);
+void idt_load_ap(void);
 typedef struct {
     uint64_t r15, r14, r13, r12, r11, r10, r9, r8;
     uint64_t rbp, rdi, rsi, rdx, rcx, rbx, rax;
@@ -185,8 +190,11 @@ void acpi_poweroff(void);
 void acpi_reboot(void);
 
 void apic_init(void);
+void apic_enable_ap(void);
 void apic_eoi(void);
 void apic_route_irq(uint8_t gsi, uint8_t vector, uint8_t dest_apic);
+void apic_send_ipi(uint8_t dest_apic, uint8_t vector);
+void apic_send_ipi_all_others(uint8_t vector);
 uint32_t apic_id(void);
 void timer_init(uint32_t hz);
 uint64_t timer_ticks(void);
@@ -244,6 +252,7 @@ void fb_clear(uint32_t argb);
 void fb_fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t argb);
 void fb_copy_rect(uint32_t sx, uint32_t sy, uint32_t dx, uint32_t dy, uint32_t w, uint32_t h);
 void fb_wait_vblank(void);
+void fb_async_wait(void);
 void fb_draw_char(uint32_t x, uint32_t y, char ch, uint32_t fg, uint32_t bg);
 void fb_blit_rgb32(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint32_t *src, uint32_t src_pitch);
 void fb_blit_rgb32_be(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint8_t *src_be, uint32_t src_stride);

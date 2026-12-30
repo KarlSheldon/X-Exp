@@ -26,14 +26,23 @@
 #define KPV_XEXP_CNT_WEB         0x48U
 #define KPV_XEXP_PX_TOTAL_LO     0x4CU
 #define KPV_XEXP_BYTES_TOTAL_LO  0x50U
+#define KPV_XEXP_SMP_CORES       0x54U
+#define KPV_XEXP_SMP_WORKERS     0x58U
+#define KPV_XEXP_SMP_PAR_JOBS    0x5CU
+#define KPV_XEXP_SMP_ASYNC_FB    0x60U
+#define KPV_XEXP_SMP_SLICES      0x64U
 
 #define XEXP_CAP_INTUITION       (1U << 0)
 #define XEXP_CAP_DATATYPES       (1U << 1)
 #define XEXP_CAP_WEB             (1U << 2)
 #define XEXP_CAP_STATS           (1U << 3)
+#define XEXP_CAP_SMP             (1U << 4)
+#define XEXP_CAP_ASYNC_FB        (1U << 5)
 
 #define XEXP_OP_PING             0x01U
 #define XEXP_OP_RESET_STATS      0x02U
+#define XEXP_OP_FENCE            0x03U
+#define XEXP_OP_SMP_BENCH        0x04U
 
 #define XEXP_OP_FILL_RECT        0x10U
 #define XEXP_OP_GRAD_RECT        0x11U

@@ -839,6 +839,16 @@ k68_task_trampoline:
 .Ltask_halt:
     bra.s   .Ltask_halt
 
+.global k68_kthread_trampoline
+k68_kthread_trampoline:
+    move.l  %a4, -(%sp)          /* void *arg */
+    jsr     (%a2)                /* void (*entry_fn)(void *arg) */
+    addq.l  #4, %sp
+    clr.l   -(%sp)
+    jsr     exec_task_finish     /* marks zombie and switches away; never returns */
+.Lkth_halt:
+    bra.s   .Lkth_halt
+
 .section .bss
 .align 4
 k68_hunk_sp_stack:

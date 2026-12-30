@@ -10,6 +10,7 @@
 #include "utility/date.h"
 #include "graphics/displayinfo.h"
 #include "k68_net.h"
+#include "xexp_guest.h"
 
 /* Clean-room Amiga Workbench 3.1 / 3.2 Desktop Environment */
 
@@ -109,10 +110,13 @@ typedef struct drawer_win {
     int item_cnt;
     int scroll_x, scroll_y;
     int content_w, content_h;
+    volatile BOOL scanning;
+    uint32_t gen;
 } drawer_win_t;
 
 #define MAX_DRAWERS 8
 static drawer_win_t *g_drawers[MAX_DRAWERS];
+static uint32_t g_drawer_gen_seq = 1U;
 
 /* Built-in Graphical AmigaShell Window */
 #define SHELL_COLS 80
@@ -129,6 +133,42 @@ static int  g_shell_rx_h = 0, g_shell_rx_t = 0;
 static ULONG g_shell_last_flush_ms = 0;
 static BOOL g_shell_dirty = FALSE;
 static BOOL g_shell_in_cmd = FALSE;
+
+/* ==================== Multi-Threaded Workbench State ==================== */
+#define WB_SCAN_Q_SZ 16
+typedef struct {
+    drawer_win_t *dw;
+    uint32_t      gen;
+    int           slot;
+} wb_scan_req_t;
+
+static volatile BOOL     g_wb_mt_active = FALSE;
+static volatile BOOL     g_wb_mt_stop = FALSE;
+static volatile BOOL     g_wb_hotplug_dirty = FALSE;
+static volatile uint32_t g_wb_mt_jobs = 0U;
+static volatile uint32_t g_wb_mt_scans = 0U;
+static volatile uint32_t g_wb_mt_cmds = 0U;
+
+static wb_scan_req_t     g_wb_scan_q[WB_SCAN_Q_SZ];
+static volatile int      g_wb_scan_h = 0, g_wb_scan_t = 0;
+
+static volatile BOOL     g_wb_cmd_pending = FALSE;
+static volatile BOOL     g_wb_cmd_busy = FALSE;
+static volatile BOOL     g_wb_cmd_done = FALSE;
+static volatile BOOL     g_wb_cmd_from_ser = FALSE;
+static volatile BOOL     g_wb_cmd_need_prompt = FALSE;
+static char              g_wb_cmd_line[384];
+
+static BOOL wb_mt_submit_cmd(const char *cmd, BOOL from_ser);
+static void wb_mt_enqueue_drawer_scan(drawer_win_t *dw);
+
+void wb_mt_get_stats(uint32_t *out_active, uint32_t *out_jobs,
+                     uint32_t *out_scans, uint32_t *out_cmds) {
+    if (out_active) *out_active = g_wb_mt_active ? 1U : 0U;
+    if (out_jobs)   *out_jobs   = g_wb_mt_jobs;
+    if (out_scans)  *out_scans  = g_wb_mt_scans;
+    if (out_cmds)   *out_cmds   = g_wb_mt_cmds;
+}
 
 static struct TextFont *g_shell_tf = NULL;
 static void shell_update_scroll(void) {
@@ -190,6 +230,9 @@ void wb_shell_putc(char c) {
     if (c == '\n') {
         shell_newline();
         g_shell_dirty = TRUE;
+#ifdef PFS3_FREESTANDING
+        exec_coop_yield_if_due(10U);
+#endif
         return;
     }
     if (c == '\b' || c == 127) {
@@ -268,12 +311,17 @@ void wb_desktop_run_command(const char *cmd) {
         ActivateWindow(g_shell_win);
     }
     kcon_puts(cmd); kcon_putc('\n');
+    if (wb_mt_submit_cmd(cmd, FALSE)) {
+        g_shell_in_cmd = TRUE;
+        shell_flush_if_due(TRUE);
+        return;
+    }
     g_shell_in_cmd = TRUE;
     shell_flush_if_due(TRUE);
     g_last_rc = dos_run_command_line(cmd);
     g_shell_in_cmd = FALSE;
     shell_print_prompt();
-    if (g_wb_running) intuition_redraw_all();
+    if (g_wb_running) intuition_request_redraw();
 }
 
 static void shell_redraw(struct Window *w, struct RastPort *rp) {
@@ -329,13 +377,18 @@ static void shell_event(struct Window *w, struct IntuiMessage *m) {
             if (g_shell_input[0]) {
                 extern void dos_history_record(const char *line);
                 dos_history_record(g_shell_input);
+                if (wb_mt_submit_cmd(g_shell_input, FALSE)) {
+                    g_shell_in_cmd = TRUE;
+                    shell_flush_if_due(TRUE);
+                    return;
+                }
                 g_shell_in_cmd = TRUE;
                 shell_flush_if_due(TRUE);
                 g_last_rc = dos_run_command_line(g_shell_input);
                 g_shell_in_cmd = FALSE;
             }
             shell_print_prompt();
-            intuition_redraw_all();
+            intuition_request_redraw();
         } else if (ch == '\b' || ch == 127) {
             if (g_shell_in_len > 0) { g_shell_in_len--; kcon_putc('\b'); intuition_redraw_window(w); gfx_present(); }
         } else if (ch >= 32 && ch < 127 && g_shell_in_len < (int)sizeof(g_shell_input) - 1) {
@@ -774,11 +827,22 @@ static void tm_draw(struct Window *w, struct RastPort *rp) {
     ULONG free_b = exec_avail_mem(MEMF_FAST);
     ULONG tot_b  = exec_avail_mem(MEMF_FAST | MEMF_TOTAL);
     if (tot_b == 0) { free_b = exec_avail_mem(MEMF_ANY); tot_b = exec_avail_mem(MEMF_TOTAL); }
-    char hbuf[128];
-    wb_snprintf(hbuf, sizeof(hbuf), "System: %s  |  Fast RAM: %u / %u MiB  |  Tasks/Wins: %d",
-                lbl, (unsigned)(free_b >> 20), (unsigned)(tot_b >> 20), st->count);
+    char hbuf[140];
+    uint32_t smp_c = 1U, smp_w = 0U, smp_p = 0U, smp_afb = 0U;
+    if (xexp_r32(KPV_XEXP_MAGIC) == KPV_XEXP_MAGIC_VAL) {
+        smp_c   = xexp_r32(KPV_XEXP_SMP_CORES);
+        smp_w   = xexp_r32(KPV_XEXP_SMP_WORKERS);
+        smp_p   = xexp_r32(KPV_XEXP_SMP_PAR_JOBS);
+        smp_afb = xexp_r32(KPV_XEXP_SMP_ASYNC_FB);
+    }
+    wb_snprintf(hbuf, sizeof(hbuf), "RAM:%u/%uM  SMP:%uC(%uAP) Par:%u AFB:%u  MT:%s J:%u C:%u",
+                (unsigned)(free_b >> 20), (unsigned)(tot_b >> 20),
+                (unsigned)smp_c, (unsigned)smp_w, (unsigned)smp_p, (unsigned)smp_afb,
+                g_wb_mt_active ? "ON" : "OFF", (unsigned)g_wb_mt_jobs,
+                (unsigned)intuition_coalesced_count());
+    (void)lbl;
     gfx_fill_rect_argb(rp, 8, 6, 540, 26, hdr_bg);
-    gfx_draw_text_argb(rp, 16, 23, hbuf, -1, 0xFFFFFFFFU, 0, FALSE);
+    gfx_draw_text_argb(rp, 14, 23, hbuf, -1, 0xFFFFFFFFU, 0, FALSE);
 
     /* List box */
     gfx_fill_rect_argb(rp, 8, 38, 540, 196, 0xFFFFFFFFU);
@@ -1242,11 +1306,20 @@ static void drawer_sort_items(drawer_win_t *dw) {
     }
 }
 
+static BOOL drawer_is_alive(const drawer_win_t *dw, uint32_t gen) {
+    if (!dw) return FALSE;
+    for (int i = 0; i < MAX_DRAWERS; i++) {
+        if (g_drawers[i] == dw && dw->gen == gen) return TRUE;
+    }
+    return FALSE;
+}
+
 static void drawer_scan(drawer_win_t *dw) {
+    uint32_t my_gen = dw->gen;
     for (int i = 0; i < dw->item_cnt; i++) if (dw->items[i].dob) FreeDiskObject(dw->items[i].dob);
     dw->item_cnt = 0;
     fs_dirent_t *ents = (fs_dirent_t *)wb_zalloc(sizeof(fs_dirent_t) * 160U);
-    if (!ents) return;
+    if (!ents) { dw->scanning = FALSE; return; }
     int n = vfs_readdir(dw->path, ents, 160);
     int gx = 16, gy = 14;
     int col_w = 88, row_h = 68;
@@ -1254,6 +1327,7 @@ static void drawer_scan(drawer_win_t *dw) {
     if (max_w < 120) max_w = 120;
 
     for (int i = 0; i < n && dw->item_cnt < MAX_DRAWER_ITEMS; i++) {
+        if (g_wb_mt_stop || !drawer_is_alive(dw, my_gen)) { wb_free(ents); return; }
         if (wb_strcmp(ents[i].name, ".") == 0 || wb_strcmp(ents[i].name, "..") == 0) continue;
         size_t nl = wb_strlen(ents[i].name);
         if (nl > 5 && wb_stricmp(ents[i].name + nl - 5, ".info") == 0) continue;
@@ -1290,9 +1364,17 @@ static void drawer_scan(drawer_win_t *dw) {
         if (ih + 30 > row_h) row_h = ih + 30;
         gx += cw_step;
         if (gx + col_w > max_w) { gx = 16; gy += row_h; }
+#ifdef PFS3_FREESTANDING
+        if (dw->scanning && (dw->item_cnt & 3) == 0) {
+            if (dw->win) dw->win->NeedsRedraw = TRUE;
+            exec_yield();
+            if (g_wb_mt_stop || !drawer_is_alive(dw, my_gen)) { wb_free(ents); return; }
+        }
+#endif
     }
     wb_free(ents);
     drawer_sort_items(dw);
+    dw->scanning = FALSE;
     if (dw->win) {
         int cw = 0, ch = 0;
         if (dw->view_mode == 0) {
@@ -1313,6 +1395,7 @@ static void drawer_scan(drawer_win_t *dw) {
         intuition_set_scroll(dw->win, cw, ch, dw->scroll_x, dw->scroll_y);
         dw->scroll_x = (int)dw->win->ScrollX;
         dw->scroll_y = (int)dw->win->ScrollY;
+        dw->win->NeedsRedraw = TRUE;
     }
 }
 
@@ -1836,8 +1919,10 @@ static void drawer_on_close(struct Window *w) {
     for (int i = 0; i < MAX_DRAWERS; i++) {
         if (g_drawers[i] && g_drawers[i]->win == w) {
             drawer_win_t *dw = g_drawers[i];
-            for (int k = 0; k < dw->item_cnt; k++) if (dw->items[k].dob) FreeDiskObject(dw->items[k].dob);
+            dw->gen++;
+            dw->scanning = FALSE;
             g_drawers[i] = NULL;
+            for (int k = 0; k < dw->item_cnt; k++) if (dw->items[k].dob) FreeDiskObject(dw->items[k].dob);
             wb_free(dw);
             break;
         }
@@ -1984,9 +2069,10 @@ void wb_desktop_open_drawer(const char *path) {
     dw->win->OnEvent = drawer_event;
     dw->win->OnClose = drawer_on_close;
     SetMenuStrip(dw->win, g_wb_menu);
+    dw->gen = g_drawer_gen_seq++;
     g_drawers[slot] = dw;
-    drawer_scan(dw);
-    intuition_redraw_all();
+    wb_mt_enqueue_drawer_scan(dw);
+    intuition_request_redraw();
 }
 
 static void desktop_click(LONG mx, LONG my, UWORD btn, BOOL dbl, UWORD qual) {
@@ -4009,11 +4095,136 @@ static int wb_show_launch_splash(struct Screen *scr) {
 }
 #endif
 
+/* ==================== Multi-Threaded Workbench Workers ==================== */
+static void wb_mt_enqueue_drawer_scan(drawer_win_t *dw) {
+    if (!dw) return;
+    int slot = -1;
+    for (int i = 0; i < MAX_DRAWERS; i++) {
+        if (g_drawers[i] == dw) { slot = i; break; }
+    }
+    if (slot < 0) return;
+#ifdef PFS3_FREESTANDING
+    if (g_wb_mt_active && !g_wb_mt_stop) {
+        int next = (g_wb_scan_h + 1) % WB_SCAN_Q_SZ;
+        if (next != g_wb_scan_t) {
+            dw->scanning = TRUE;
+            g_wb_scan_q[g_wb_scan_h].dw   = dw;
+            g_wb_scan_q[g_wb_scan_h].gen  = dw->gen;
+            g_wb_scan_q[g_wb_scan_h].slot = slot;
+            g_wb_scan_h = next;
+            g_wb_mt_jobs++;
+            return;
+        }
+    }
+#endif
+    drawer_scan(dw);
+}
+
+static BOOL wb_mt_is_lifecycle_cmd(const char *cmd) {
+    if (!cmd) return TRUE;
+    while (*cmd == ' ' || *cmd == '\t') cmd++;
+    char w[16]; size_t i = 0;
+    while (cmd[i] && cmd[i] != ' ' && cmd[i] != '\t' && i + 1 < sizeof(w)) { w[i] = cmd[i]; i++; }
+    w[i] = '\0';
+    if (wb_stricmp(w, "QUIT") == 0 || wb_stricmp(w, "ENDWB") == 0 ||
+        wb_stricmp(w, "LOADWB") == 0 || wb_stricmp(w, "REBOOT") == 0 ||
+        wb_stricmp(w, "SHUTDOWN") == 0 || wb_stricmp(w, "POWEROFF") == 0) {
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL wb_mt_submit_cmd(const char *cmd, BOOL from_ser) {
+#ifdef PFS3_FREESTANDING
+    if (!g_wb_mt_active || g_wb_mt_stop || g_wb_cmd_busy || g_wb_cmd_pending) return FALSE;
+    if (!cmd || !cmd[0] || wb_mt_is_lifecycle_cmd(cmd)) return FALSE;
+    if (!exec_is_root_task()) return FALSE; /* never nest from inside Workbench.Cmd */
+    wb_strncpy(g_wb_cmd_line, cmd, sizeof(g_wb_cmd_line) - 1);
+    g_wb_cmd_line[sizeof(g_wb_cmd_line) - 1] = '\0';
+    g_wb_cmd_from_ser = from_ser;
+    g_wb_cmd_done = FALSE;
+    g_wb_cmd_need_prompt = FALSE;
+    g_wb_cmd_pending = TRUE;
+    g_wb_mt_jobs++;
+    return TRUE;
+#else
+    (void)cmd; (void)from_ser;
+    return FALSE;
+#endif
+}
+
+#ifdef PFS3_FREESTANDING
+static void wb_worker_thread_fn(void *arg) {
+    (void)arg;
+    ULONG last_hp_ms = wb_millis();
+    while (!g_wb_mt_stop) {
+        if (g_wb_scan_t != g_wb_scan_h) {
+            wb_scan_req_t req = g_wb_scan_q[g_wb_scan_t];
+            g_wb_scan_t = (g_wb_scan_t + 1) % WB_SCAN_Q_SZ;
+            if (req.slot >= 0 && req.slot < MAX_DRAWERS &&
+                g_drawers[req.slot] == req.dw && req.dw->gen == req.gen) {
+                g_wb_mt_scans++;
+                drawer_scan(req.dw);
+            }
+            continue;
+        }
+        ULONG now = wb_millis();
+        if ((ULONG)(now - last_hp_ms) >= 500U) {
+            last_hp_ms = now;
+            if (vfs_poll_hotplug(false) > 0) {
+                g_wb_hotplug_dirty = TRUE;
+                g_wb_mt_jobs++;
+            }
+        }
+        (void)exec_yield();
+    }
+}
+
+static void wb_cmd_thread_fn(void *arg) {
+    (void)arg;
+    while (!g_wb_mt_stop) {
+        if (g_wb_cmd_pending) {
+            g_wb_cmd_pending = FALSE;
+            g_wb_cmd_busy = TRUE;
+            g_wb_mt_cmds++;
+            g_last_rc = dos_run_command_line(g_wb_cmd_line);
+            g_wb_cmd_busy = FALSE;
+            g_wb_cmd_need_prompt = TRUE;
+            g_wb_cmd_done = TRUE;
+        }
+        (void)exec_yield();
+    }
+}
+#endif
+
+static void wb_mt_pump_ui_once(void) {
+    intuition_poll_input();
+    intuition_process_tick();
+    intuition_flush_redraw(FALSE);
+    if (g_wb_hotplug_dirty) {
+        g_wb_hotplug_dirty = FALSE;
+        populate_desktop_icons();
+        intuition_request_redraw();
+    }
+    if (g_wb_cmd_done && g_wb_cmd_need_prompt && !g_wb_cmd_from_ser) {
+        g_wb_cmd_need_prompt = FALSE;
+        g_shell_in_cmd = FALSE;
+        if (!g_wb_quit_req) shell_print_prompt();
+        intuition_request_redraw();
+    }
+    if (g_shell_dirty) shell_flush_if_due(FALSE);
+}
+
 /* ==================== Main LoadWB Event Loop ==================== */
 int wb_desktop_run(void) {
     if (g_wb_running) return 0;
     g_wb_running = TRUE;
     g_wb_quit_req = FALSE;
+    g_wb_mt_stop = FALSE;
+    g_wb_mt_active = FALSE;
+    g_wb_hotplug_dirty = FALSE;
+    g_wb_scan_h = 0; g_wb_scan_t = 0;
+    g_wb_cmd_pending = FALSE; g_wb_cmd_busy = FALSE; g_wb_cmd_done = FALSE;
 
     intuition_init();
     datatypes_init();
@@ -4062,10 +4273,20 @@ int wb_desktop_run(void) {
             ser_line[ser_len++] = (char)pending_sc;
         }
     }
+    /* Spawn dedicated Multi-Threaded Workbench Exec tasks */
+    {
+        struct Task *self = exec_find_task(NULL);
+        if (self) self->tc_Node.ln_Pri = 5; /* Workbench.UI keeps highest interactive responsiveness */
+        struct Task *wt = exec_spawn_kernel_task("Workbench.Worker", 0, 49152U, wb_worker_thread_fn, NULL);
+        struct Task *ct = exec_spawn_kernel_task("Workbench.Cmd",   -1, 65536U, wb_cmd_thread_fn, NULL);
+        if (wt && ct) {
+            g_wb_mt_active = TRUE;
+        }
+    }
 #endif
 
     while (!g_wb_quit_req) {
-        intuition_poll_input();
+        wb_mt_pump_ui_once();
         /* Poll serial console so automated QEMU/host scripts execute seamlessly inside AmI x64 Shell! */
         int sc, sc_n = 0;
         while (sc_n++ < 64 && (sc = kcon_serial_try_getc()) >= 0) {
@@ -4077,7 +4298,19 @@ int wb_desktop_run(void) {
                     dos_history_record(ser_line);
                     kcon_puts(ser_line); kcon_putc('\n');
                     g_shell_in_cmd = TRUE;
+#ifdef PFS3_FREESTANDING
+                    if (wb_mt_submit_cmd(ser_line, TRUE)) {
+                        while (!g_wb_cmd_done && !g_wb_quit_req) {
+                            wb_mt_pump_ui_once();
+                            (void)exec_yield_any();
+                        }
+                        g_wb_cmd_need_prompt = FALSE;
+                    } else {
+                        g_last_rc = dos_run_command_line(ser_line);
+                    }
+#else
                     g_last_rc = dos_run_command_line(ser_line);
+#endif
                     g_shell_in_cmd = FALSE;
                     if (!g_wb_quit_req) shell_print_prompt();
                 } else {
@@ -4091,7 +4324,7 @@ int wb_desktop_run(void) {
             }
         }
         update_bar_info();
-        {
+        if (!g_wb_mt_active) {
             static ULONG s_last_hp_ms = 0;
             ULONG now_hp = wb_millis();
             if ((ULONG)(now_hp - s_last_hp_ms) >= 500U) {
@@ -4099,23 +4332,29 @@ int wb_desktop_run(void) {
                 (void)vfs_poll_hotplug(false);
             }
         }
-        intuition_process_tick();
 #ifdef PFS3_FREESTANDING
-        {
-            extern int exec_has_other_tasks(void);
-            extern int exec_yield(void);
-            if (exec_has_other_tasks()) {
-                (void)exec_yield();
-            }
+        if (exec_has_other_tasks()) {
+            (void)exec_yield_any();
         }
         if (!posix_in_user_syscall() && posix_has_runnable()) {
             (void)posix_enter_scheduler();
-            intuition_redraw_all();
+            intuition_request_redraw();
         }
 #endif
         if (g_shell_dirty) shell_flush_if_due(FALSE);
-        for (volatile int i = 0; i < 400; i++) {}
+        if (!exec_has_other_tasks()) {
+            for (volatile int i = 0; i < 400; i++) {}
+        }
     }
+
+#ifdef PFS3_FREESTANDING
+    /* Stop Multi-Threaded Workbench background tasks cleanly before tearing down UI */
+    g_wb_mt_stop = TRUE;
+    g_wb_mt_active = FALSE;
+    for (int i = 0; i < 16 && exec_has_other_tasks(); i++) {
+        (void)exec_yield_any();
+    }
+#endif
 
     /* Clean exit back to fullscreen AmigaDOS CLI */
     drive_ctx_close();

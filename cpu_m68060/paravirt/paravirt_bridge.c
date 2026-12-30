@@ -4,6 +4,7 @@
 #include "gpu_hw.h"
 #include "mesa_bridge.h"
 #include "xexp_bridge.h"
+#include "smp_pool.h"
 #include "amiga_chipset_hle.h"
 #include "wifi_drivers.h"
 
@@ -403,6 +404,11 @@ static uint32_t pv_mmio_read(void *ctx, uint32_t paddr, int size) {
             case PV_XEXP_CNT_WEB:       return xs->cnt_web;
             case PV_XEXP_PX_TOTAL_LO:   return (uint32_t)(xs->px_total & 0xFFFFFFFFULL);
             case PV_XEXP_BYTES_TOTAL_LO:return (uint32_t)(xs->bytes_total & 0xFFFFFFFFULL);
+            case PV_XEXP_SMP_CORES:     { smp_pool_stats_t st; smp_pool_get_stats(&st); return st.online_cpus; }
+            case PV_XEXP_SMP_WORKERS:   { smp_pool_stats_t st; smp_pool_get_stats(&st); return st.worker_cpus; }
+            case PV_XEXP_SMP_PAR_JOBS:  { smp_pool_stats_t st; smp_pool_get_stats(&st); return st.parallel_jobs; }
+            case PV_XEXP_SMP_ASYNC_FB:  { smp_pool_stats_t st; smp_pool_get_stats(&st); return st.async_fb_jobs; }
+            case PV_XEXP_SMP_SLICES:    { smp_pool_stats_t st; smp_pool_get_stats(&st); return st.ap_slices; }
             default: return 0U;
         }
     }
@@ -1866,6 +1872,30 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                 } else if (op == XEXP_OP_RESET_STATS) {
                     xexp_bridge_reset_stats();
                     res = 0U;
+                } else if (op == XEXP_OP_FENCE) {
+                    fb_async_wait();
+                    res = 0U;
+                } else if (op == XEXP_OP_SMP_BENCH) {
+                    enum { BENCH_W = 512U, BENCH_H = 512U, BENCH_SZ = BENCH_W * BENCH_H * 4U };
+                    static uint8_t *s_ba = NULL, *s_bb = NULL;
+                    if (!s_ba) { uint64_t pa = pmm_alloc_pages(BENCH_SZ / 4096U); if (pa) s_ba = (uint8_t *)(uintptr_t)pa; }
+                    if (!s_bb) { uint64_t pa = pmm_alloc_pages(BENCH_SZ / 4096U); if (pa) s_bb = (uint8_t *)(uintptr_t)pa; }
+                    uint32_t s_us = 1U, m_us = 1U;
+                    uint32_t ratio = (s_ba && s_bb) ? xexp_exec_smp_bench(s_ba, s_bb, BENCH_W, BENCH_H, &s_us, &m_us) : 100U;
+                    if (s->xexp_dst_pa) {
+                        uint8_t out_be[16];
+                        uint32_t vals[4] = { smp_online_cpus(), s_us, m_us, ratio };
+                        for (int i = 0; i < 4; i++) {
+                            out_be[i * 4 + 0] = (uint8_t)(vals[i] >> 24);
+                            out_be[i * 4 + 1] = (uint8_t)(vals[i] >> 16);
+                            out_be[i * 4 + 2] = (uint8_t)(vals[i] >> 8);
+                            out_be[i * 4 + 3] = (uint8_t)(vals[i]);
+                        }
+                        int okb = 0;
+                        XEXP_CP_TO(s->xexp_dst_pa, out_be, 16U, okb);
+                        (void)okb;
+                    }
+                    res = ratio;
                 } else if (op >= 0x10U && op <= 0x1FU && (xs->flags & XEXP_CAP_INTUITION)) {
                     uint8_t *dp = NULL, *sp = NULL;
                     if (op == XEXP_OP_FILL_RECT || op == XEXP_OP_GRAD_RECT ||

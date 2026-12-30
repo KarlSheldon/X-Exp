@@ -189,13 +189,18 @@ static void pic_disable(void) {
     outb(0x21, 0xFF); outb(0xA1, 0xFF);
 }
 
+static bool g_x2apic = false;
+
 void apic_init(void) {
     pic_disable();
     /* Enable LAPIC via MSR 0x1B */
     uint64_t apic_base = rdmsr(0x1B);
     apic_base |= (1ULL << 11);
     if (apic_base & (1ULL << 10)) {
+        g_x2apic = true;
         kprintf("[APIC] WARN: x2APIC enabled by firmware; MMIO LAPIC path may need x2APIC MSRs\n");
+    } else {
+        g_x2apic = false;
     }
     wrmsr(0x1B, apic_base);
     g_acpi.lapic_phys = apic_base & 0xFFFFF000ULL;
@@ -203,6 +208,35 @@ void apic_init(void) {
     vmm_map_mmio(g_acpi.ioapic_phys, 0x1000);
     /* Spurious vector 255 + software enable */
     lapic_write(LAPIC_SVR, 0x1FF);
+}
+
+void apic_enable_ap(void) {
+    uint64_t apic_base = rdmsr(0x1B);
+    apic_base |= (1ULL << 11);
+    wrmsr(0x1B, apic_base);
+    lapic_write(LAPIC_SVR, 0x1FF);
+    /* Mask local timer/LINT on worker APs so they only wake on IPI 48 */
+    lapic_write(LAPIC_LVT_T, 0x10000);
+}
+
+static void lapic_wait_icr(void) {
+    for (uint32_t i = 0; i < 100000U; i++) {
+        if ((lapic_read(LAPIC_ICR_L) & (1U << 12)) == 0U) return;
+        cpu_pause();
+    }
+}
+
+void apic_send_ipi(uint8_t dest_apic, uint8_t vector) {
+    if (g_x2apic) return;
+    lapic_wait_icr();
+    lapic_write(LAPIC_ICR_H, ((uint32_t)dest_apic) << 24);
+    lapic_write(LAPIC_ICR_L, (uint32_t)vector | (1U << 14));
+}
+
+void apic_send_ipi_all_others(uint8_t vector) {
+    if (g_x2apic) return;
+    lapic_wait_icr();
+    lapic_write(LAPIC_ICR_L, (uint32_t)vector | (1U << 14) | (3U << 18));
 }
 
 uint32_t apic_id(void) {
@@ -268,23 +302,159 @@ void timer_sleep_ms(uint64_t ms) {
     }
 }
 
-/* SMP AP count (BSP + online APs via INIT/SIPI) */
-static volatile uint32_t g_online_cpus = 1;
+/* ==================== Real SMP AP Bring-Up ==================== */
+#include "smp_pool.h"
+
+extern const uint8_t ap_trampoline_start[];
+extern const uint8_t ap_trampoline_end[];
+
+#define AP_TRAMPOLINE_PA 0x8000ULL
+#define AP_MAILBOX_PA    0x8F00ULL
+
+typedef struct __attribute__((packed)) {
+    uint32_t cr3_pa;
+    uint32_t pad0;
+    uint64_t entry64;
+    uint64_t stack_top;
+    uint32_t cpu_slot;
+    volatile uint32_t ap_ack;
+} ap_mailbox_t;
+
+static volatile uint32_t g_online_cpus = 1U;
+
+static void smp_wake_irq_handler(isr_frame_t *f) {
+    (void)f;
+    /* No-op: isr_common_handler issues apic_eoi(), and sti;hlt returns straight to worker loop */
+}
+
+static void smp_udelay(uint32_t us) {
+    if (g_acpi.pm_timer_port) {
+        /* ACPI PM timer runs at 3.579545 MHz (~3.58 ticks per microsecond) */
+        uint32_t target = (uint32_t)(((uint64_t)us * 358ULL) / 100ULL);
+        if (target == 0U) target = 4U;
+        uint32_t start = inl((uint16_t)g_acpi.pm_timer_port) & 0x00FFFFFFU;
+        while (((inl((uint16_t)g_acpi.pm_timer_port) - start) & 0x00FFFFFFU) < target) {
+            cpu_pause();
+        }
+        return;
+    }
+    /* Safe fallback using ~1 us I/O port 0x80 waits */
+    for (uint32_t i = 0U; i < us; i++) io_wait();
+}
+
+void smp_ap_entry_c(uint32_t slot) {
+    gdt_load_ap(slot);
+    idt_load_ap();
+    vmm_sync_pat_ap();
+    apic_enable_ap();
+
+    ap_mailbox_t *mb = (ap_mailbox_t *)(uintptr_t)AP_MAILBOX_PA;
+    __sync_synchronize();
+    mb->ap_ack = 1U;
+    __sync_synchronize();
+
+    smp_pool_ap_main(slot);
+}
 
 void smp_init(void) {
-    /* On multi-core systems we report ACPI-discovered CPU topology cleanly and
-     * wake AP cores only via a verified trampoline; keeping BSP+APs safe on
-     * both QEMU and post-2015 Intel/AMD UEFI hardware. */
-    g_online_cpus = 1;
+    smp_pool_init();
+    idt_register_irq(SMP_WAKE_VECTOR, smp_wake_irq_handler);
+    g_online_cpus = 1U;
+
     uint32_t bsp_id = apic_id();
     kprintf("[SMP] BSP APIC ID=%u; ACPI reports %u logical CPU(s)\n", bsp_id, g_acpi.cpu_count);
-    /* Send AP INIT-SIPI-SIPI wakeup notification record */
-    if (g_acpi.cpu_count > 1) {
-        /* Write minimal safe 16->64 trampoline? For deterministic 68060 emulation
-         * execution we keep AP workers parked safely unless enabled by kmod_smp. */
-        kprintf("[SMP] Secondary core(s) discovered (%u); parked ready for worker offload\n",
-                g_acpi.cpu_count - 1);
+
+    if (g_acpi.cpu_count <= 1U) return;
+    if (g_x2apic) {
+        kprintf("[SMP] x2APIC active; falling back safely to single-core mode\n");
+        return;
     }
+    uint64_t pml4_pa = vmm_pml4_phys();
+    if (!pml4_pa || pml4_pa >= 0x100000000ULL) {
+        kprintf("[SMP] PML4 above 4 GiB (0x%lx); falling back safely to single-core mode\n",
+                (unsigned long)pml4_pa);
+        return;
+    }
+    size_t tramp_sz = (size_t)(ap_trampoline_end - ap_trampoline_start);
+    if (tramp_sz == 0U || tramp_sz > 0xE00U) {
+        kprintf("[SMP] Invalid trampoline size (%lu bytes); staying single-core\n",
+                (unsigned long)tramp_sz);
+        return;
+    }
+
+    kmemcpy((void *)(uintptr_t)AP_TRAMPOLINE_PA, ap_trampoline_start, tramp_sz);
+    ap_mailbox_t *mb = (ap_mailbox_t *)(uintptr_t)AP_MAILBOX_PA;
+
+    uint32_t next_slot = 1U;
+    uint32_t started = 0U;
+    for (uint32_t i = 0U; i < g_acpi.cpu_count && next_slot < SMP_MAX_CPUS; i++) {
+        uint8_t aid = g_acpi.cpu_apic_ids[i];
+        if (aid == (uint8_t)bsp_id) continue;
+
+        /* Skip duplicate APIC IDs if MADT lists any */
+        bool dup = false;
+        for (uint32_t j = 0U; j < i; j++) {
+            if (g_acpi.cpu_apic_ids[j] == aid) { dup = true; break; }
+        }
+        if (dup) continue;
+
+        uint64_t stk_pa = pmm_alloc_pages(16U); /* 64 KiB per-AP stack */
+        if (!stk_pa) {
+            kprintf("[SMP] WARN: OOM allocating stack for AP APIC ID=%u\n", aid);
+            break;
+        }
+        uint64_t stk_top = (stk_pa + 16ULL * 4096ULL) & ~0xFULL;
+
+        smp_pool_prepare_ap(next_slot, aid);
+
+        kmemset((void *)mb, 0, sizeof(*mb));
+        mb->cr3_pa    = (uint32_t)pml4_pa;
+        mb->entry64   = (uint64_t)(uintptr_t)smp_ap_entry_c;
+        mb->stack_top = stk_top;
+        mb->cpu_slot  = next_slot;
+        mb->ap_ack    = 0U;
+        __asm__ volatile("mfence" : : : "memory");
+
+        /* INIT assert (level-triggered, assert) */
+        lapic_wait_icr();
+        lapic_write(LAPIC_ICR_H, ((uint32_t)aid) << 24);
+        lapic_write(LAPIC_ICR_L, 0x00004500U);
+        smp_udelay(10000U);
+
+        /* INIT deassert */
+        lapic_wait_icr();
+        lapic_write(LAPIC_ICR_H, ((uint32_t)aid) << 24);
+        lapic_write(LAPIC_ICR_L, 0x00008500U);
+        smp_udelay(200U);
+
+        /* First SIPI (vector 0x08 -> physical 0x8000) */
+        uint8_t sipi_vec = (uint8_t)(AP_TRAMPOLINE_PA >> 12);
+        lapic_wait_icr();
+        lapic_write(LAPIC_ICR_H, ((uint32_t)aid) << 24);
+        lapic_write(LAPIC_ICR_L, 0x00004600U | (uint32_t)sipi_vec);
+
+        for (uint32_t w = 0U; w < 200U && !mb->ap_ack; w++) smp_udelay(10U);
+        if (!mb->ap_ack) {
+            /* Second SIPI per Intel MP Spec */
+            lapic_wait_icr();
+            lapic_write(LAPIC_ICR_H, ((uint32_t)aid) << 24);
+            lapic_write(LAPIC_ICR_L, 0x00004600U | (uint32_t)sipi_vec);
+            for (uint32_t w = 0U; w < 5000U && !mb->ap_ack; w++) smp_udelay(10U);
+        }
+
+        if (mb->ap_ack) {
+            smp_pool_activate_ap(next_slot);
+            g_online_cpus++;
+            next_slot++;
+            started++;
+        } else {
+            kprintf("[SMP] WARN: AP APIC ID=%u failed to check in (timeout)\n", aid);
+            pmm_free_pages(stk_pa, 16U);
+        }
+    }
+
+    kprintf("[SMP] Online: %u/%u logical CPU(s) (%u AP worker(s) active)\n",
+            g_online_cpus, g_acpi.cpu_count, started);
 }
 
 uint32_t smp_online_cpus(void) { return g_online_cpus; }

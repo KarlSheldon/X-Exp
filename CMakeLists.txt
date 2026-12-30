@@ -167,6 +167,15 @@ if(BUILD_HOST_TESTS)
     target_compile_definitions(test_wifi_wpa PRIVATE WPA2_HOST_TEST WIFI_HOST_TEST)
     add_test(NAME wifi_wpa_drivers COMMAND test_wifi_wpa)
 
+    add_executable(test_xexp_smp
+        host_ukernel/drivers/xexp_x64_bridge.c
+        tests/xexp/test_xexp_smp.c
+    )
+    target_include_directories(test_xexp_smp PRIVATE host_ukernel/include)
+    target_compile_definitions(test_xexp_smp PRIVATE XEXP_HOST_TEST)
+    target_link_libraries(test_xexp_smp PRIVATE pthread)
+    add_test(NAME xexp_smp_multicore COMMAND test_xexp_smp)
+
     add_executable(test_aixasm
         apps/aixasm/aixasm_syntax.c
         apps/aixasm/aixasm_hunk.c
@@ -312,6 +321,8 @@ if(BUILD_UEFI_TARGET)
         host_ukernel/arch/x86_64/libk.c
         host_ukernel/arch/x86_64/gdt_idt.c
         host_ukernel/arch/x86_64/acpi_apic_smp.c
+        host_ukernel/arch/x86_64/ap_trampoline.S
+        host_ukernel/arch/x86_64/smp_pool.c
         host_ukernel/mm/mm.c
         host_ukernel/mm/mem_map.c
         host_ukernel/sched/sched_ipc.c

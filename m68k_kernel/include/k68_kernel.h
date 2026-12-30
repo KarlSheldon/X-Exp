@@ -673,10 +673,14 @@ void            exec_expunge_unused_libs(void);
 void            exec_forbid(void);
 void            exec_permit(void);
 int             exec_yield(void);
+int             exec_yield_any(void);
+void            exec_coop_yield_if_due(uint32_t quantum_ms);
 void            exec_delay_ms(uint32_t ms);
 int             exec_has_other_tasks(void);
 int             exec_is_root_task(void);
 void            exec_task_finish(LONG rc);
+struct Task    *exec_spawn_kernel_task(const char *name, BYTE pri, uint32_t stack_sz,
+                                       void (*entry_fn)(void *arg), void *arg);
 int             exec_sched_spawn_process(struct Process *child, void *entry_pc,
                                          uint8_t *stk, uint32_t ssz, uint32_t *segarr,
                                          const char *arg_ptr, uint32_t arg_len,

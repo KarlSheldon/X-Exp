@@ -48,45 +48,63 @@ typedef struct __attribute__((packed)) {
 extern void gdt_flush(desc_ptr_t *p);
 extern void idt_load(desc_ptr_t *p);
 
-static struct __attribute__((packed)) {
+typedef struct __attribute__((packed)) {
     gdt_entry_t     null;
     gdt_entry_t     kcode;
     gdt_entry_t     kdata;
     gdt_tss_entry_t tss;
-} g_gdt;
+} gdt_table_t;
 
+static gdt_table_t g_gdt;
 static tss64_t g_tss;
 static uint8_t g_tss_stack[16384] __attribute__((aligned(16)));
+
+#define AP_GDT_SLOTS 8U
+static gdt_table_t g_ap_gdt[AP_GDT_SLOTS];
+static tss64_t g_ap_tss[AP_GDT_SLOTS];
+static uint8_t g_ap_tss_stack[AP_GDT_SLOTS][4096] __attribute__((aligned(16)));
+
 static idt_entry_t g_idt[256];
 static irq_handler_t g_irq_handlers[256];
 
-void gdt_init(void) {
-    kmemset(&g_gdt, 0, sizeof(g_gdt));
-    kmemset(&g_tss, 0, sizeof(g_tss));
+static void gdt_setup_table(gdt_table_t *tbl, tss64_t *tss, uint8_t *stack, size_t stack_sz) {
+    kmemset(tbl, 0, sizeof(*tbl));
+    kmemset(tss, 0, sizeof(*tss));
 
     /* 0x08: 64-bit Kernel Code */
-    g_gdt.kcode.access = 0x9A;
-    g_gdt.kcode.gran   = 0x20;
+    tbl->kcode.access = 0x9A;
+    tbl->kcode.gran   = 0x20;
     /* 0x10: Kernel Data */
-    g_gdt.kdata.access = 0x92;
-    g_gdt.kdata.gran   = 0x00;
+    tbl->kdata.access = 0x92;
+    tbl->kdata.gran   = 0x00;
 
     /* 0x18: 64-bit TSS */
-    uint64_t base = (uint64_t)(uintptr_t)&g_tss;
-    uint32_t limit = (uint32_t)(sizeof(g_tss) - 1);
-    g_tss.rsp[0] = (uint64_t)(uintptr_t)(g_tss_stack + sizeof(g_tss_stack));
-    g_tss.ist[0] = g_tss.rsp[0];
-    g_tss.iopb   = sizeof(g_tss);
+    uint64_t base = (uint64_t)(uintptr_t)tss;
+    uint32_t limit = (uint32_t)(sizeof(*tss) - 1);
+    tss->rsp[0] = (uint64_t)(uintptr_t)(stack + stack_sz);
+    tss->ist[0] = tss->rsp[0];
+    tss->iopb   = sizeof(*tss);
 
-    g_gdt.tss.limit_low  = (uint16_t)(limit & 0xFFFF);
-    g_gdt.tss.base_low   = (uint16_t)(base & 0xFFFF);
-    g_gdt.tss.base_mid   = (uint8_t)((base >> 16) & 0xFF);
-    g_gdt.tss.access     = 0x89;
-    g_gdt.tss.gran       = (uint8_t)((limit >> 16) & 0x0F);
-    g_gdt.tss.base_high  = (uint8_t)((base >> 24) & 0xFF);
-    g_gdt.tss.base_upper = (uint32_t)(base >> 32);
+    tbl->tss.limit_low  = (uint16_t)(limit & 0xFFFF);
+    tbl->tss.base_low   = (uint16_t)(base & 0xFFFF);
+    tbl->tss.base_mid   = (uint8_t)((base >> 16) & 0xFF);
+    tbl->tss.access     = 0x89;
+    tbl->tss.gran       = (uint8_t)((limit >> 16) & 0x0F);
+    tbl->tss.base_high  = (uint8_t)((base >> 24) & 0xFF);
+    tbl->tss.base_upper = (uint32_t)(base >> 32);
+}
 
+void gdt_init(void) {
+    gdt_setup_table(&g_gdt, &g_tss, g_tss_stack, sizeof(g_tss_stack));
     desc_ptr_t gdtr = { sizeof(g_gdt) - 1, (uint64_t)(uintptr_t)&g_gdt };
+    gdt_flush(&gdtr);
+}
+
+void gdt_load_ap(uint32_t cpu_slot) {
+    if (cpu_slot == 0U || cpu_slot >= AP_GDT_SLOTS) return;
+    gdt_setup_table(&g_ap_gdt[cpu_slot], &g_ap_tss[cpu_slot],
+                    g_ap_tss_stack[cpu_slot], sizeof(g_ap_tss_stack[cpu_slot]));
+    desc_ptr_t gdtr = { sizeof(g_ap_gdt[cpu_slot]) - 1, (uint64_t)(uintptr_t)&g_ap_gdt[cpu_slot] };
     gdt_flush(&gdtr);
 }
 
@@ -114,6 +132,7 @@ DECL_STUB(32); DECL_STUB(33); DECL_STUB(34); DECL_STUB(35);
 DECL_STUB(36); DECL_STUB(37); DECL_STUB(38); DECL_STUB(39);
 DECL_STUB(40); DECL_STUB(41); DECL_STUB(42); DECL_STUB(43);
 DECL_STUB(44); DECL_STUB(45); DECL_STUB(46); DECL_STUB(47);
+DECL_STUB(48);
 DECL_STUB(255);
 
 void idt_init(void) {
@@ -138,8 +157,14 @@ void idt_init(void) {
         isr_stub_44, isr_stub_45, isr_stub_46, isr_stub_47,
     };
     for (int i = 0; i < 16; i++) idt_set_gate((uint8_t)(32 + i), irqs[i], 0, 0x8E);
+    idt_set_gate(48, isr_stub_48, 0, 0x8E);
     idt_set_gate(255, isr_stub_255, 0, 0x8E);
 
+    desc_ptr_t idtr = { sizeof(g_idt) - 1, (uint64_t)(uintptr_t)g_idt };
+    idt_load(&idtr);
+}
+
+void idt_load_ap(void) {
     desc_ptr_t idtr = { sizeof(g_idt) - 1, (uint64_t)(uintptr_t)g_idt };
     idt_load(&idtr);
 }

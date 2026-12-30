@@ -246,6 +246,37 @@ void fb_init(const BootFramebuffer *bf) {
     fb_clear(g_bg);
 }
 
+#include "smp_pool.h"
+
+static uint8_t *g_async_stage = NULL;
+static uint64_t g_async_stage_bytes = 0ULL;
+
+typedef struct fb_async_job {
+    uint32_t kind; /* 0 = blit_rgb32_be, 1 = blit_scaled_be */
+    uint32_t x, y, w, h, stride;
+    const uint8_t *src_be;
+} fb_async_job_t;
+static fb_async_job_t g_fb_async_job;
+
+void fb_async_wait(void) {
+    smp_async_wait();
+}
+
+static void fb_blit_rgb32_be_sync(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                                  const uint8_t *src_be, uint32_t src_stride);
+static void fb_blit_scaled_be_sync(const uint8_t *src_be, uint32_t src_w,
+                                   uint32_t src_h, uint32_t src_stride);
+
+static void fb_async_worker_fn(void *ctx) {
+    const fb_async_job_t *j = (const fb_async_job_t *)ctx;
+    if (!j || !j->src_be) return;
+    if (j->kind == 0U) {
+        fb_blit_rgb32_be_sync(j->x, j->y, j->w, j->h, j->src_be, j->stride);
+    } else {
+        fb_blit_scaled_be_sync(j->src_be, j->w, j->h, j->stride);
+    }
+}
+
 void fb_shadow_init(void) {
     if (g_shadow_fb || !g_fb || !g_w || !g_h || !g_pitch) return;
 #if defined(__x86_64__)
@@ -262,6 +293,18 @@ void fb_shadow_init(void) {
             kprintf("[FB] ShadowFB allocated: %u KiB @ 0x%llx (%ux%u pitch=%u)\n",
                     (uint32_t)(g_shadow_cap_bytes >> 10), (unsigned long long)sp,
                     g_w, g_h, g_pitch);
+        }
+    }
+    uint64_t stage_need = (uint64_t)g_w * (uint64_t)g_h * 4ULL;
+    if (stage_need > 16ULL * 1024ULL * 1024ULL) stage_need = 16ULL * 1024ULL * 1024ULL;
+    if (!g_async_stage && stage_need > 0 && pmm_free_bytes() > stage_need + (64ULL << 20)) {
+        size_t spages = (size_t)((stage_need + 4095ULL) / 4096ULL);
+        uint64_t stp = pmm_alloc_pages(spages);
+        if (stp) {
+            g_async_stage = (uint8_t *)(uintptr_t)stp;
+            g_async_stage_bytes = (uint64_t)spages * 4096ULL;
+            kprintf("[FB] Async AP stage buffer: %u KiB @ 0x%llx\n",
+                    (uint32_t)(g_async_stage_bytes >> 10), (unsigned long long)stp);
         }
     }
 #endif
@@ -283,6 +326,7 @@ uint64_t fb_phys(void) { return g_fb_phys; }
 uint64_t fb_size(void) { return g_fb_size; }
 
 void fb_clear(uint32_t argb) {
+    fb_async_wait();
     g_con_valid = 0U;
     if (g_gpu_ops && g_gpu_ops->clear) { g_gpu_ops->clear(argb); return; }
     if (!g_fb) return;
@@ -290,18 +334,21 @@ void fb_clear(uint32_t argb) {
 }
 
 void fb_fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t argb) {
+    fb_async_wait();
     if (g_gpu_ops && g_gpu_ops->fill_rect) { g_gpu_ops->fill_rect(x, y, w, h, argb); return; }
     if (!g_fb || x >= g_w || y >= g_h) return;
     gpu_shadow_fill_argb(g_fb, fb_shadow_ptr(), g_w, g_h, g_pitch, g_fmt, x, y, w, h, argb);
 }
 
 void fb_copy_rect(uint32_t sx, uint32_t sy, uint32_t dx, uint32_t dy, uint32_t w, uint32_t h) {
+    fb_async_wait();
     if (g_gpu_ops && g_gpu_ops->copy_rect) { g_gpu_ops->copy_rect(sx, sy, dx, dy, w, h); return; }
     if (!g_fb || w == 0 || h == 0 || sx >= g_w || sy >= g_h || dx >= g_w || dy >= g_h) return;
     gpu_shadow_copy_rect(g_fb, fb_shadow_ptr(), g_w, g_h, g_pitch, sx, sy, dx, dy, w, h);
 }
 
 void fb_wait_vblank(void) {
+    fb_async_wait();
     if (g_gpu_ops && g_gpu_ops->wait_vblank) { g_gpu_ops->wait_vblank(); return; }
     /* Fallback VGA status register 0x3DA bit 3 (vertical retrace) with bounded timeout */
     for (uint32_t t = 0; t < 200000U && (inb(0x3DA) & 0x08U); t++) cpu_pause();
@@ -309,16 +356,14 @@ void fb_wait_vblank(void) {
 }
 
 void fb_blit_rgb32(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint32_t *src, uint32_t src_pitch) {
+    fb_async_wait();
     if (g_gpu_ops && g_gpu_ops->blit_argb) { g_gpu_ops->blit_argb(x, y, w, h, src, src_pitch); return; }
     if (!g_fb || !src || x >= g_w || y >= g_h) return;
     gpu_shadow_blit_argb(g_fb, fb_shadow_ptr(), g_w, g_h, g_pitch, g_fmt, x, y, w, h, src, src_pitch);
 }
 
-void fb_blit_rgb32_be(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint8_t *src_be, uint32_t src_stride) {
-    if (!src_be || x >= g_w || y >= g_h || w == 0 || h == 0) return;
-    if (src_stride == 0) src_stride = w;
-    if (x + w > g_w) w = g_w - x;
-    if (y + h > g_h) h = g_h - y;
+static void fb_blit_rgb32_be_sync(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                                  const uint8_t *src_be, uint32_t src_stride) {
     if (g_gpu_ops && g_gpu_ops->blit_argb_be) {
         g_gpu_ops->blit_argb_be(x, y, w, h, src_be, src_stride);
         return;
@@ -341,7 +386,45 @@ void fb_blit_rgb32_be(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint
     gpu_shadow_blit_argb_be(g_fb, fb_shadow_ptr(), g_w, g_h, g_pitch, g_fmt, x, y, w, h, src_be, src_stride);
 }
 
+void fb_blit_rgb32_be(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint8_t *src_be, uint32_t src_stride) {
+    if (!src_be || x >= g_w || y >= g_h || w == 0 || h == 0) return;
+    if (src_stride == 0) src_stride = w;
+    if (x + w > g_w) w = g_w - x;
+    if (y + h > g_h) h = g_h - y;
+
+    uint64_t npix = (uint64_t)w * (uint64_t)h;
+    uint64_t pack_bytes = npix * 4ULL;
+    if (g_async_stage && smp_online_cpus() >= 2U &&
+        (smp_pool_get_flags() & SMP_FLAG_ASYNC_FB) &&
+        npix >= 8192ULL && pack_bytes <= g_async_stage_bytes) {
+        fb_async_wait();
+        if (src_stride == w) {
+            kmemcpy(g_async_stage, src_be, (size_t)pack_bytes);
+        } else {
+            size_t row_bytes = (size_t)w * 4U;
+            size_t s_row_bytes = (size_t)src_stride * 4U;
+            for (uint32_t r = 0U; r < h; r++) {
+                kmemcpy(g_async_stage + (size_t)r * row_bytes, src_be + (size_t)r * s_row_bytes, row_bytes);
+            }
+        }
+        g_fb_async_job.kind   = 0U;
+        g_fb_async_job.x      = x;
+        g_fb_async_job.y      = y;
+        g_fb_async_job.w      = w;
+        g_fb_async_job.h      = h;
+        g_fb_async_job.stride = w;
+        g_fb_async_job.src_be = g_async_stage;
+        if (smp_async_try_submit(fb_async_worker_fn, &g_fb_async_job)) {
+            return;
+        }
+    }
+
+    fb_async_wait();
+    fb_blit_rgb32_be_sync(x, y, w, h, src_be, src_stride);
+}
+
 void fb_draw_char(uint32_t x, uint32_t y, char ch, uint32_t fg, uint32_t bg) {
+    fb_async_wait();
     if (!g_fb || x + 8 > g_w || y + 16 > g_h) return;
     int idx = (int)(uint8_t)ch - 32;
     if (idx < 0 || idx >= 95) idx = 0;
@@ -470,6 +553,7 @@ void fb_get_view_rect(uint32_t *vx, uint32_t *vy, uint32_t *vw, uint32_t *vh) {
 
 void fb_set_emulated_mode(uint32_t lw, uint32_t lh, uint32_t depth, uint32_t flags,
                           uint32_t border_argb, int16_t oscan_x, int16_t oscan_y) {
+    fb_async_wait();
     if (!g_fb) return;
     if (lw == 0) lw = g_boot_w ? g_boot_w : g_w;
     if (lh == 0) lh = g_boot_h ? g_boot_h : g_h;
@@ -551,66 +635,49 @@ void fb_set_emulated_mode(uint32_t lw, uint32_t lh, uint32_t depth, uint32_t fla
     }
 }
 
-void fb_blit_scaled_be(const uint8_t *src_be, uint32_t src_w, uint32_t src_h, uint32_t src_stride) {
-    if (!g_fb || !src_be || src_w == 0 || src_h == 0) return;
-    if (src_stride == 0) src_stride = src_w;
-    if (g_view_w == 0 || g_view_h == 0) {
-        g_view_x = 0U; g_view_y = 0U; g_view_w = g_w; g_view_h = g_h;
-    }
-    uint32_t visual_flags = g_emu_flags & ~FB_EMF_VESA_NATIVE;
-    if (g_view_x == 0 && g_view_y == 0 && g_view_w == g_w && g_view_h == g_h &&
-        src_w == g_w && src_h == g_h && visual_flags == 0 && g_emu_depth >= 24U) {
-        fb_blit_rgb32_be(0, 0, g_w, g_h, src_be, src_stride);
-        return;
-    }
+typedef struct {
+    const uint8_t *src_be;
+    uint32_t src_w, src_h, src_stride;
+    uint32_t vx, vy, vw, vh;
+    uint32_t x_step, y_step;
+    uint32_t scan, mono, ocs, dep;
+} fb_scale_ctx_t;
 
+static void fb_scale_slice(uint32_t dy0, uint32_t dy1, void *vctx) {
     static const uint32_t a2024_lut[4] = {
         0xFF141814U, 0xFF556055U, 0xFFA0ACA0U, 0xFFE8F0E8U
     };
-    uint32_t vx = g_view_x, vy = g_view_y;
-    uint32_t vw = g_view_w, vh = g_view_h;
-    if (vx >= g_w || vy >= g_h) return;
-    if (vx + vw > g_w) vw = g_w - vx;
-    if (vy + vh > g_h) vh = g_h - vy;
-    if (vw > 2048U) vw = 2048U;
-
-    uint32_t x_step = (src_w << 16) / (g_view_w ? g_view_w : 1U);
-    uint32_t y_step = (src_h << 16) / (g_view_h ? g_view_h : 1U);
-    uint32_t scan = (visual_flags & (FB_EMF_SCANLINES | FB_EMF_INTERLACE)) ? 1U : 0U;
-    uint32_t mono = (visual_flags & FB_EMF_MONO_A2024) ? 1U : 0U;
-    uint32_t ocs  = (visual_flags & FB_EMF_OCS_12BIT) ? 1U : 0U;
-    uint32_t dep  = g_emu_depth;
-
+    const fb_scale_ctx_t *c = (const fb_scale_ctx_t *)vctx;
     uint32_t rowbuf[2048];
-    uint32_t sy_fp = 0U;
-    for (uint32_t dy = 0; dy < vh; dy++) {
+    uint32_t sy_fp = dy0 * c->y_step;
+    for (uint32_t dy = dy0; dy < dy1; dy++) {
         uint32_t sy = sy_fp >> 16;
-        if (sy >= src_h) sy = src_h - 1U;
-        sy_fp += y_step;
-        const uint8_t *srow = src_be + (size_t)sy * (size_t)src_stride * 4U;
-        uint32_t dim = (scan && (((vy + dy) & 1U) != 0U)) ? 1U : 0U;
+        if (sy >= c->src_h) sy = c->src_h - 1U;
+        sy_fp += c->y_step;
+        const uint8_t *srow = c->src_be + (size_t)sy * (size_t)c->src_stride * 4U;
+        uint32_t dim = (c->scan && (((c->vy + dy) & 1U) != 0U)) ? 1U : 0U;
         uint32_t sx_fp = 0U;
-        for (uint32_t dx = 0; dx < vw; dx++) {
+        for (uint32_t dx = 0; dx < c->vw; dx++) {
             uint32_t sx = sx_fp >> 16;
-            if (sx >= src_w) sx = src_w - 1U;
-            sx_fp += x_step;
+            if (sx >= c->src_w) sx = c->src_w - 1U;
+            sx_fp += c->x_step;
             const uint8_t *p = srow + (size_t)sx * 4U;
             uint32_t r = p[1], g = p[2], b = p[3];
-            if (mono) {
+            if (c->mono) {
                 uint32_t luma = (r * 77U + g * 150U + b * 29U) >> 8;
-                uint32_t c = a2024_lut[(luma >> 6) & 3U];
-                r = (c >> 16) & 0xFFU;
-                g = (c >> 8) & 0xFFU;
-                b = c & 0xFFU;
-            } else if (ocs || (dep > 2U && dep <= 4U)) {
+                uint32_t col = a2024_lut[(luma >> 6) & 3U];
+                r = (col >> 16) & 0xFFU;
+                g = (col >> 8) & 0xFFU;
+                b = col & 0xFFU;
+            } else if (c->ocs || (c->dep > 2U && c->dep <= 4U)) {
                 r = (r & 0xF0U) | (r >> 4);
                 g = (g & 0xF0U) | (g >> 4);
                 b = (b & 0xF0U) | (b >> 4);
-            } else if (dep <= 2U) {
+            } else if (c->dep <= 2U) {
                 r = (r & 0xC0U) | ((r & 0xC0U) >> 2) | ((r & 0xC0U) >> 4) | ((r & 0xC0U) >> 6);
                 g = (g & 0xC0U) | ((g & 0xC0U) >> 2) | ((g & 0xC0U) >> 4) | ((g & 0xC0U) >> 6);
                 b = (b & 0xC0U) | ((b & 0xC0U) >> 2) | ((b & 0xC0U) >> 4) | ((b & 0xC0U) >> 6);
-            } else if (dep == 16U) {
+            } else if (c->dep == 16U) {
                 r = (r & 0xF8U) | (r >> 5);
                 g = (g & 0xFCU) | (g >> 6);
                 b = (b & 0xF8U) | (b >> 5);
@@ -623,10 +690,88 @@ void fb_blit_scaled_be(const uint8_t *src_be, uint32_t src_w, uint32_t src_h, ui
             rowbuf[dx] = 0xFF000000U | (r << 16) | (g << 8) | b;
         }
         if (g_gpu_ops && g_gpu_ops->blit_argb) {
-            g_gpu_ops->blit_argb(vx, vy + dy, vw, 1U, rowbuf, vw);
+            g_gpu_ops->blit_argb(c->vx, c->vy + dy, c->vw, 1U, rowbuf, c->vw);
         } else {
-            uint32_t *dst = g_fb + (size_t)(vy + dy) * g_pitch + vx;
-            for (uint32_t dx = 0; dx < vw; dx++) dst[dx] = pack_px(rowbuf[dx]);
+            uint32_t *dst = g_fb + (size_t)(c->vy + dy) * g_pitch + c->vx;
+            for (uint32_t dx = 0; dx < c->vw; dx++) dst[dx] = pack_px(rowbuf[dx]);
         }
     }
+}
+
+static void fb_blit_scaled_be_sync(const uint8_t *src_be, uint32_t src_w, uint32_t src_h, uint32_t src_stride) {
+    if (!g_fb || !src_be || src_w == 0 || src_h == 0) return;
+    if (src_stride == 0) src_stride = src_w;
+    if (g_view_w == 0 || g_view_h == 0) {
+        g_view_x = 0U; g_view_y = 0U; g_view_w = g_w; g_view_h = g_h;
+    }
+    uint32_t visual_flags = g_emu_flags & ~FB_EMF_VESA_NATIVE;
+    if (g_view_x == 0 && g_view_y == 0 && g_view_w == g_w && g_view_h == g_h &&
+        src_w == g_w && src_h == g_h && visual_flags == 0 && g_emu_depth >= 24U) {
+        fb_blit_rgb32_be_sync(0, 0, g_w, g_h, src_be, src_stride);
+        return;
+    }
+
+    uint32_t vx = g_view_x, vy = g_view_y;
+    uint32_t vw = g_view_w, vh = g_view_h;
+    if (vx >= g_w || vy >= g_h) return;
+    if (vx + vw > g_w) vw = g_w - vx;
+    if (vy + vh > g_h) vh = g_h - vy;
+    if (vw > 2048U) vw = 2048U;
+
+    fb_scale_ctx_t ctx;
+    ctx.src_be     = src_be;
+    ctx.src_w      = src_w;
+    ctx.src_h      = src_h;
+    ctx.src_stride = src_stride;
+    ctx.vx         = vx;
+    ctx.vy         = vy;
+    ctx.vw         = vw;
+    ctx.vh         = vh;
+    ctx.x_step     = (src_w << 16) / (g_view_w ? g_view_w : 1U);
+    ctx.y_step     = (src_h << 16) / (g_view_h ? g_view_h : 1U);
+    ctx.scan       = (visual_flags & (FB_EMF_SCANLINES | FB_EMF_INTERLACE)) ? 1U : 0U;
+    ctx.mono       = (visual_flags & FB_EMF_MONO_A2024) ? 1U : 0U;
+    ctx.ocs        = (visual_flags & FB_EMF_OCS_12BIT) ? 1U : 0U;
+    ctx.dep        = g_emu_depth;
+
+    if (!g_gpu_ops && vh >= 64U && smp_online_cpus() >= 2U && (smp_pool_get_flags() & SMP_FLAG_PARALLEL)) {
+        smp_parallel_for(vh, 16U, fb_scale_slice, &ctx);
+    } else {
+        fb_scale_slice(0U, vh, &ctx);
+    }
+}
+
+void fb_blit_scaled_be(const uint8_t *src_be, uint32_t src_w, uint32_t src_h, uint32_t src_stride) {
+    if (!g_fb || !src_be || src_w == 0 || src_h == 0) return;
+    if (src_stride == 0) src_stride = src_w;
+
+    uint64_t npix = (uint64_t)src_w * (uint64_t)src_h;
+    uint64_t pack_bytes = npix * 4ULL;
+    if (g_async_stage && smp_online_cpus() >= 2U &&
+        (smp_pool_get_flags() & SMP_FLAG_ASYNC_FB) &&
+        npix >= 8192ULL && pack_bytes <= g_async_stage_bytes) {
+        fb_async_wait();
+        if (src_stride == src_w) {
+            kmemcpy(g_async_stage, src_be, (size_t)pack_bytes);
+        } else {
+            size_t row_bytes = (size_t)src_w * 4U;
+            size_t s_row_bytes = (size_t)src_stride * 4U;
+            for (uint32_t r = 0U; r < src_h; r++) {
+                kmemcpy(g_async_stage + (size_t)r * row_bytes, src_be + (size_t)r * s_row_bytes, row_bytes);
+            }
+        }
+        g_fb_async_job.kind   = 1U;
+        g_fb_async_job.x      = 0U;
+        g_fb_async_job.y      = 0U;
+        g_fb_async_job.w      = src_w;
+        g_fb_async_job.h      = src_h;
+        g_fb_async_job.stride = src_w;
+        g_fb_async_job.src_be = g_async_stage;
+        if (smp_async_try_submit(fb_async_worker_fn, &g_fb_async_job)) {
+            return;
+        }
+    }
+
+    fb_async_wait();
+    fb_blit_scaled_be_sync(src_be, src_w, src_h, src_stride);
 }

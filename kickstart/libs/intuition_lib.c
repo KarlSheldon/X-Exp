@@ -4177,14 +4177,16 @@ void intuition_poll_input(void) {
             LONG nx = g_drag_orig_x + (g_mx - g_drag_ox);
             LONG ny = g_drag_orig_y + (g_my - g_drag_oy);
             if (!scr->OpaqueDrag) {
-                intuition_redraw_all();
+                intuition_request_redraw();
+                intuition_flush_redraw(FALSE);
                 restore_pointer_under();
                 gfx_draw_rect_xor(nx, ny, g_drag_win->Width, g_drag_win->Height);
                 intuition_draw_pointer(g_busy);
                 gfx_present();
             } else {
                 MoveWindow(g_drag_win, nx - g_drag_win->LeftEdge, ny - g_drag_win->TopEdge);
-                intuition_redraw_all();
+                intuition_request_redraw();
+                intuition_flush_redraw(FALSE);
             }
         } else if (g_drag_mode == DRAG_WIN_SIZE && g_drag_win) {
             LONG nw = g_drag_orig_w + (g_mx - g_drag_ox);
@@ -4192,14 +4194,16 @@ void intuition_poll_input(void) {
             if (nw < g_drag_win->MinWidth) nw = g_drag_win->MinWidth;
             if (nh < g_drag_win->MinHeight) nh = g_drag_win->MinHeight;
             if (!scr->OpaqueDrag) {
-                intuition_redraw_all();
+                intuition_request_redraw();
+                intuition_flush_redraw(FALSE);
                 restore_pointer_under();
                 gfx_draw_rect_xor(g_drag_win->LeftEdge, g_drag_win->TopEdge, nw, nh);
                 intuition_draw_pointer(g_busy);
                 gfx_present();
             } else {
                 SizeWindow(g_drag_win, nw - g_drag_win->Width, nh - g_drag_win->Height);
-                intuition_redraw_all();
+                intuition_request_redraw();
+                intuition_flush_redraw(FALSE);
             }
         } else if (g_drag_mode == DRAG_STR_SEL && g_drag_win && g_str_sel_win == g_drag_win && g_str_sel_gad) {
             struct StringInfo *si = (struct StringInfo *)g_str_sel_gad->SpecialInfo;
@@ -4231,12 +4235,56 @@ void intuition_poll_input(void) {
 #endif
 }
 
+static BOOL  g_redraw_pending = FALSE;
+static ULONG g_last_full_redraw_ms = 0;
+static ULONG g_redraws_coalesced = 0;
+
+void intuition_request_redraw(void) {
+    if (g_redraw_pending) g_redraws_coalesced++;
+    g_redraw_pending = TRUE;
+}
+
+void intuition_flush_redraw(BOOL force) {
+    if (!g_redraw_pending) return;
+    ULONG now = wb_millis();
+    if (!force && (ULONG)(now - g_last_full_redraw_ms) < 16U) return;
+    g_redraw_pending = FALSE;
+    intuition_redraw_all();
+    g_last_full_redraw_ms = wb_millis();
+}
+
+ULONG intuition_coalesced_count(void) {
+    return g_redraws_coalesced;
+}
+
 static ULONG g_last_tick_ms = 0;
+static ULONG g_last_fast_tick_ms = 0;
 void intuition_process_tick(void) {
     struct Screen *scr = active_screen();
     if (g_menu_open || !scr) return;
     ULONG now = wb_millis();
-    if (now - g_last_tick_ms < 500U) return;
+
+    /* Fast cadence (33 ms / ~30 Hz): service window OnTick & coalesced NeedsRedraw */
+    BOOL did_fast = FALSE;
+    if ((ULONG)(now - g_last_fast_tick_ms) >= 33U && !g_blanked) {
+        g_last_fast_tick_ms = now;
+        BOOL need = FALSE;
+        for (struct Window *w = scr->FirstWindow; w; w = w->NextWindow) {
+            if (!w->IsIconified && w->OnTick) { w->OnTick(w); }
+            if (w->NeedsRedraw) need = TRUE;
+        }
+        if (need) {
+            restore_pointer_under();
+            for (struct Window *w = scr->FirstWindow; w; w = w->NextWindow) {
+                if (!w->IsIconified && w->NeedsRedraw) redraw_window_raw(w);
+            }
+            intuition_draw_pointer(g_busy);
+            gfx_present();
+            did_fast = TRUE;
+        }
+    }
+
+    if ((ULONG)(now - g_last_tick_ms) < 500U) return;
     /* Emit IECLASS_TIMER to commodities.library brokers (Blanker, etc.) */
     struct InputEvent tie; wb_memset(&tie, 0, sizeof(tie));
     tie.ie_Class = IECLASS_TIMER;
@@ -4261,22 +4309,10 @@ void intuition_process_tick(void) {
         g_last_tick_ms = wb_millis();
         return;
     }
-    BOOL need = FALSE;
-    for (struct Window *w = scr->FirstWindow; w; w = w->NextWindow) {
-        if (!w->IsIconified && w->OnTick) { w->OnTick(w); }
-        if (w->NeedsRedraw) need = TRUE;
-    }
     if (g_active_win && (g_active_win->IDCMPFlags & IDCMP_INTUITICKS)) {
         intuition_post_msg(g_active_win, IDCMP_INTUITICKS, 0, g_cur_key_qual, NULL);
     }
-    if (need) {
-        restore_pointer_under();
-        for (struct Window *w = scr->FirstWindow; w; w = w->NextWindow) {
-            if (!w->IsIconified && w->NeedsRedraw) redraw_window_raw(w);
-        }
-        intuition_draw_pointer(g_busy);
-        gfx_present();
-    } else {
+    if (!did_fast) {
         /* Update clock/RAM bar every second */
         static ULONG last_sec = 0;
         ULONG cur_sec = wb_unix_time();

@@ -625,10 +625,12 @@ typedef struct exec_sched_slot {
     uint32_t        sp;
     uint8_t        *owned_stk;
     uint32_t        owned_stk_sz;
+    struct Task    *owned_task;
     uint32_t       *owned_segarr;
     BPTR            unload_seg;
     uint8_t         state;
     uint8_t         is_root;
+    uint8_t         is_kthread;
     BYTE            saved_tdnest;
     ULONG           wait_mask;
     struct MsgPort *wait_port;
@@ -661,6 +663,9 @@ static void exec_sched_reap_zombies(int cur_idx) {
         }
         if (s->owned_stk && s->owned_stk_sz) {
             exec_free_mem(s->owned_stk, s->owned_stk_sz);
+        }
+        if (s->owned_task) {
+            exec_free_mem(s->owned_task, (ULONG)sizeof(struct Task));
         }
         if (s->owned_segarr) {
             exec_free_mem(s->owned_segarr, 16U);
@@ -738,6 +743,101 @@ int exec_yield(void) {
     g_sched[g_cur_slot].state = SCHED_READY;
     exec_sched_switch_to(next);
     return 1;
+}
+
+int exec_yield_any(void) {
+    static int g_rr_cursor = 0;
+    exec_sched_ensure_root();
+    if (!g_sysbase || g_sysbase->TDNestCnt >= 0) return 0;
+    exec_sched_wake_check();
+    int next = -1;
+    for (int step = 1; step <= EXEC_MAX_TASKS; step++) {
+        int i = (g_rr_cursor + step) % EXEC_MAX_TASKS;
+        if (i == g_cur_slot) continue;
+        if (g_sched[i].state == SCHED_READY && g_sched[i].task) {
+            next = i;
+            break;
+        }
+    }
+    if (next < 0) return 0;
+    g_rr_cursor = next;
+    g_sched[g_cur_slot].state = SCHED_READY;
+    exec_sched_switch_to(next);
+    return 1;
+}
+
+void exec_coop_yield_if_due(uint32_t quantum_ms) {
+    static uint32_t s_cnt = 0U;
+    static uint32_t s_last_ms = 0U;
+    if ((++s_cnt & 63U) != 0U) return;
+    if (!g_sched_inited || !g_sysbase || g_sysbase->TDNestCnt >= 0) return;
+    if (!exec_has_other_tasks()) return;
+    uint32_t now = pv_r32(KPV_RTC_BASE + 0x08);
+    if ((uint32_t)(now - s_last_ms) >= quantum_ms) {
+        s_last_ms = now;
+        (void)exec_yield();
+    }
+}
+
+extern void k68_kthread_trampoline(void);
+
+struct Task *exec_spawn_kernel_task(const char *name, BYTE pri, uint32_t stack_sz,
+                                    void (*entry_fn)(void *arg), void *arg) {
+    if (!entry_fn) return NULL;
+    if (stack_sz < 16384U) stack_sz = 16384U;
+    exec_sched_ensure_root();
+    exec_sched_reap_zombies(g_cur_slot);
+    int idx = -1;
+    for (int i = 1; i < EXEC_MAX_TASKS; i++) {
+        if (g_sched[i].state == SCHED_UNUSED) { idx = i; break; }
+    }
+    if (idx < 0) return NULL;
+    struct Task *t = (struct Task *)exec_alloc_mem((ULONG)sizeof(struct Task), MEMF_PUBLIC | MEMF_CLEAR);
+    if (!t) return NULL;
+    uint8_t *stk = (uint8_t *)exec_alloc_mem(stack_sz, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!stk) {
+        exec_free_mem(t, (ULONG)sizeof(struct Task));
+        return NULL;
+    }
+    t->tc_Node.ln_Type = NT_TASK;
+    t->tc_Node.ln_Pri  = pri;
+    t->tc_Node.ln_Name = (char *)name;
+    t->tc_SigAlloc     = 0x0000FFFFU;
+    t->tc_SPLower      = stk;
+    t->tc_SPUpper      = stk + stack_sz;
+    t->tc_SPReg        = stk + stack_sz - 16U;
+
+    exec_sched_slot_t *s = &g_sched[idx];
+    k68_memset(s, 0, sizeof(*s));
+    s->task         = t;
+    s->owned_stk    = stk;
+    s->owned_stk_sz = stack_sz;
+    s->owned_task   = t;
+    s->state        = SCHED_READY;
+    s->is_root      = 0;
+    s->is_kthread   = 1;
+    s->saved_tdnest = -1;
+    dos_task_ctx_save(s->cwd, sizeof(s->cwd), &s->ioerr);
+    s->ioerr = 0;
+
+    uint32_t *sp = (uint32_t *)(stk + stack_sz - 16U);
+    sp -= 12;
+    sp[0]  = 0;                                             /* d2 */
+    sp[1]  = 0;                                             /* d3 */
+    sp[2]  = 0;                                             /* d4 */
+    sp[3]  = 0;                                             /* d5 */
+    sp[4]  = 0;                                             /* d6 */
+    sp[5]  = 0;                                             /* d7 */
+    sp[6]  = (uint32_t)(uintptr_t)entry_fn;                 /* a2: C entry */
+    sp[7]  = 0;                                             /* a3 */
+    sp[8]  = (uint32_t)(uintptr_t)arg;                      /* a4: arg */
+    sp[9]  = 0;                                             /* a5 */
+    sp[10] = (uint32_t)(uintptr_t)g_sysbase;                /* a6: SysBase */
+    sp[11] = (uint32_t)(uintptr_t)k68_kthread_trampoline;   /* rts target */
+    s->sp  = (uint32_t)(uintptr_t)sp;
+
+    exec_enqueue_node(&g_sysbase->TaskReady, &t->tc_Node);
+    return t;
 }
 
 void exec_forbid(void) {
