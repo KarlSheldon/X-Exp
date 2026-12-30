@@ -149,6 +149,7 @@ static void (*g_win_snap_cb)(struct Window *win, UWORD qual) = NULL;
 static void (*g_desktop_click_cb)(LONG mx, LONG my, UWORD btn, BOOL dbl, UWORD qual) = NULL;
 static void (*g_desktop_drag_move_cb)(LONG mx, LONG my) = NULL;
 static void (*g_desktop_drag_up_cb)(LONG mx, LONG my) = NULL;
+static BOOL (*g_desktop_rmb_cb)(LONG mx, LONG my, UWORD qual) = NULL;
 static void (*g_iconify_add_cb)(struct Window *win) = NULL;
 static void (*g_iconify_rm_cb)(struct Window *win) = NULL;
 static void (*g_beep_cb)(void) = NULL;
@@ -385,6 +386,9 @@ void intuition_set_clicktofront_opts(UWORD qual_mask, BOOL single_click, BOOL se
 void intuition_set_menu_active_query(void (*cb)(LONG, LONG, UWORD, BOOL, UWORD)) { g_desktop_click_cb = cb; }
 void intuition_set_desktop_drag(void (*mv)(LONG, LONG), void (*up)(LONG, LONG)) {
     g_desktop_drag_move_cb = mv; g_desktop_drag_up_cb = up;
+}
+void intuition_set_desktop_rmb_cb(BOOL (*cb)(LONG, LONG, UWORD)) {
+    g_desktop_rmb_cb = cb;
 }
 void intuition_register_iconified_appicon(void (*add_cb)(struct Window *), void (*rm_cb)(struct Window *)) {
     g_iconify_add_cb = add_cb; g_iconify_rm_cb = rm_cb;
@@ -3361,6 +3365,21 @@ static void handle_mouse_button(BOOL new_lmb, BOOL new_rmb, UWORD qual) {
             if (g_mx >= ix0 && g_mx < ix1 && g_my >= iy0 && g_my < iy1) {
                 g_rmb_trapped = TRUE;
                 intuition_post_msg(g_active_win, IDCMP_MOUSEBUTTONS, MENUDOWN, qual, NULL);
+                g_rmb = new_rmb; g_lmb = new_lmb;
+                return;
+            }
+        }
+        if (g_desktop_rmb_cb && g_my >= scr->BarHeight) {
+            BOOL over_win = FALSE;
+            for (struct Window *cw = scr->FirstWindow; cw; cw = cw->NextWindow) {
+                if (cw->IsIconified || (cw->Flags & WFLG_BACKDROP)) continue;
+                if (g_mx >= cw->LeftEdge && g_mx < cw->LeftEdge + cw->Width &&
+                    g_my >= cw->TopEdge  && g_my < cw->TopEdge  + cw->Height) {
+                    over_win = TRUE;
+                    break;
+                }
+            }
+            if (!over_win && g_desktop_rmb_cb(g_mx, g_my, qual)) {
                 g_rmb = new_rmb; g_lmb = new_lmb;
                 return;
             }

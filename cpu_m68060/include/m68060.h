@@ -313,8 +313,10 @@ void   m68060_exec_fline(m68060_cpu_t *cpu, uint16_t op);
 #define PV_BLK_LBA_HI      0x18 /* RW */
 #define PV_BLK_NSEC        0x1C /* RW */
 #define PV_BLK_BUF_PA      0x20 /* RW: 68060 guest phys buffer addr */
-#define PV_BLK_CMD         0x24 /* WO: 1=read, 2=write, 3=flush, 4=copy_name_to_buf, 5=copy_model_to_buf */
+#define PV_BLK_CMD         0x24 /* WO: 1=read, 2=write, 3=flush, 4=copy_name, 5=copy_model, 6=eject, 7=poll_hotplug */
 #define PV_BLK_STATUS      0x28 /* RO: 0=ok, else error */
+#define PV_BLK_FLAGS       0x2C /* RO: bit0=ro, bit1=removable, bit2=present, bits8..15=dev_type */
+#define PV_BLK_GEN         0x30 /* RO: hotplug generation counter */
 
 /* PV_AUDIO / PV_PRN / PV_RTC / PV_TIMER */
 #define PV_AUD_CMD         0x00 /* 1=open, 2=write, 3=close, 4=stop */

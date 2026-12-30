@@ -203,6 +203,13 @@ static uint32_t pv_mmio_read(void *ctx, uint32_t paddr, int size) {
             case PV_BLK_TOTAL_LO: return d ? (uint32_t)d->total_sectors : 0;
             case PV_BLK_TOTAL_HI: return d ? (uint32_t)(d->total_sectors >> 32) : 0;
             case PV_BLK_STATUS:   return s->blk_status;
+            case PV_BLK_FLAGS:
+                if (!d) return 0U;
+                return (d->read_only ? 1U : 0U) |
+                       (d->removable ? 2U : 0U) |
+                       (d->present ? 4U : 0U) |
+                       ((uint32_t)d->dev_type << 8);
+            case PV_BLK_GEN:      return uk_blk_generation();
         }
     } else if (page == PV_AUDIO_BASE) {
         if (off == PV_AUD_STATUS) return s->aud_status;
@@ -396,6 +403,20 @@ static void pv_blk_cache_invalidate(pv_state_t *s, uint32_t sel, uint64_t lba, u
             s->blk_cache_tags[slot].blk == b) {
             s->blk_cache_tags[slot].valid_secs = 0;
         }
+    }
+}
+
+static void pv_blk_cache_invalidate_dev(pv_state_t *s, uint32_t sel) {
+    if (!s->blk_cache_tags || s->blk_cache_slots == 0) return;
+    for (uint32_t slot = 0; slot < s->blk_cache_slots; slot++) {
+        if (s->blk_cache_tags[slot].valid_secs && s->blk_cache_tags[slot].sel == sel) {
+            s->blk_cache_tags[slot].valid_secs = 0;
+        }
+    }
+    if (s->blk_last_sel == sel) {
+        s->blk_last_sel = ~0U;
+        s->blk_last_blk = ~0ULL;
+        s->blk_seq_streak = 0U;
     }
 }
 
@@ -861,11 +882,17 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
             case PV_BLK_NSEC:   s->blk_nsec = val; break;
             case PV_BLK_BUF_PA: s->blk_buf_pa = val; break;
             case PV_BLK_CMD: {
+                if (val == 7) { /* poll_hotplug */
+                    xhci_poll_hotplug();
+                    s->blk_status = 0;
+                    break;
+                }
                 uk_blk_dev_t *d = uk_blk_get((int)s->blk_sel);
                 if (!d) { s->blk_status = 1; break; }
                 uint64_t lba = ((uint64_t)s->blk_lba_hi << 32) | s->blk_lba_lo;
                 uint32_t bytes = s->blk_nsec * d->sector_size;
                 if (val == 1) {
+                    if (!d->present) { s->blk_status = 3; break; }
                     if (s->blk_buf_pa + bytes <= s->ram_size) {
                         s->blk_status = (uint32_t)pv_blk_cached_read(s, d, s->blk_sel, lba, s->blk_nsec, s->ram + s->blk_buf_pa);
                         if (s->blk_status == 0 && bytes > 0 && g_cpu.jit) {
@@ -879,6 +906,8 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                         }
                     } else s->blk_status = 2;
                 } else if (val == 2) {
+                    if (!d->present) { s->blk_status = 3; break; }
+                    if (d->read_only) { s->blk_status = 4; break; }
                     if (s->blk_buf_pa + bytes <= s->ram_size) {
                         uint32_t rc = (uint32_t)d->write(d, lba, s->blk_nsec, s->ram + s->blk_buf_pa);
                         s->blk_status = rc;
@@ -896,6 +925,16 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                 } else if (val == 5 && s->blk_buf_pa + 40 <= s->ram_size) {
                     kstrncpy((char *)(s->ram + s->blk_buf_pa), d->model, 40);
                     s->blk_status = 0;
+                } else if (val == 6) { /* safe eject: flush + purge cache + SCSI eject */
+                    if (d->flush && !d->read_only) (void)d->flush(d);
+                    pv_blk_cache_invalidate_dev(s, s->blk_sel);
+                    if (d->eject) {
+                        s->blk_status = (uint32_t)d->eject(d);
+                    } else {
+                        if (d->removable) d->present = false;
+                        uk_blk_notify_change();
+                        s->blk_status = 0;
+                    }
                 }
                 break;
             }

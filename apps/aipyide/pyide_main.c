@@ -160,6 +160,10 @@ static char g_modal_title[64] = "";
 /* Async script runner */
 static pid_t g_run_pid = -1;
 static int   g_run_fd = -1;
+static size_t g_run_pos = 0;
+static int   g_run_tab = 0;
+static char  g_run_label[32] = "Run";
+static char  g_run_tmp[64] = "/tmp/pyide_run_tmp.py";
 
 /* REPL state */
 static char g_repl_log[PYIDE_MAX_OUTPUT];
@@ -542,9 +546,19 @@ static void new_blank_tab(void) {
 /* ==================== Execution / Check / Profile ==================== */
 static void stop_running(void) {
     if (g_run_pid > 0) {
+        (void)kill(-g_run_pid, SIGTERM);
         (void)kill(g_run_pid, SIGTERM);
-        (void)waitpid(g_run_pid, NULL, WNOHANG);
-        g_run_pid = -1;
+        int st = 0;
+        for (int i = 0; i < 4; i++) {
+            if (waitpid(g_run_pid, &st, WNOHANG) > 0) { g_run_pid = -1; break; }
+            usleep(10000);
+        }
+        if (g_run_pid > 0) {
+            (void)kill(-g_run_pid, SIGKILL);
+            (void)kill(g_run_pid, SIGKILL);
+            (void)waitpid(g_run_pid, &st, WNOHANG);
+            g_run_pid = -1;
+        }
     }
     if (g_run_fd >= 0) { close(g_run_fd); g_run_fd = -1; }
     set_status("Stopped running process.");
@@ -561,9 +575,9 @@ static int run_python_script(const char *mode_flag) {
     const char *py = find_python_bin();
     char cmd[512];
     if (mode_flag && strcmp(mode_flag, "check") == 0) {
-        snprintf(cmd, sizeof(cmd), "%s -m py_compile '%s' 2>&1", py, tmp_path);
+        snprintf(cmd, sizeof(cmd), "%s -S -m py_compile '%s' 2>&1", py, tmp_path);
     } else if (mode_flag && strcmp(mode_flag, "profile") == 0) {
-        snprintf(cmd, sizeof(cmd), "%s -m cProfile -s cumtime '%s' 2>&1 | head -n 40", py, tmp_path);
+        snprintf(cmd, sizeof(cmd), "%s -S -m cProfile -s cumtime '%s' 2>&1 | head -n 40", py, tmp_path);
     } else {
         snprintf(cmd, sizeof(cmd), "%s -u '%s' 2>&1", py, tmp_path);
     }
@@ -586,6 +600,150 @@ static int run_python_script(const char *mode_flag) {
     }
     set_status(msg);
     return rc;
+}
+
+static void start_python_async(const char *mode_flag) {
+    if (g_run_pid > 0 || g_run_fd >= 0) {
+        stop_running();
+    }
+    py_buf_t *b = &g_tabs[g_cur_tab];
+    FILE *fp = fopen(g_run_tmp, "wb");
+    if (!fp) {
+        snprintf(g_output, sizeof(g_output), "Failed to write %s: %s\n", g_run_tmp, strerror(errno));
+        g_out_is_err = 1;
+        set_status("Failed to write temp script.");
+        return;
+    }
+    fwrite(b->text, 1, (size_t)b->len, fp);
+    fclose(fp);
+
+    int pfd[2];
+    if (pipe(pfd) != 0) {
+        snprintf(g_output, sizeof(g_output), "pipe() failed: %s\n", strerror(errno));
+        g_out_is_err = 1;
+        set_status("Failed to create output pipe.");
+        return;
+    }
+
+    const char *py = find_python_bin();
+    const char *lbl = (mode_flag && strcmp(mode_flag, "check") == 0) ? "Check" :
+                      (mode_flag && strcmp(mode_flag, "profile") == 0) ? "Profile" : "Run";
+    char cmd[512];
+    if (mode_flag && strcmp(mode_flag, "check") == 0) {
+        snprintf(cmd, sizeof(cmd), "%s -S -m py_compile '%s'", py, g_run_tmp);
+    } else if (mode_flag && strcmp(mode_flag, "profile") == 0) {
+        snprintf(cmd, sizeof(cmd), "%s -S -m cProfile -s cumtime '%s' | head -n 40", py, g_run_tmp);
+    } else {
+        snprintf(cmd, sizeof(cmd), "%s -u '%s'", py, g_run_tmp);
+    }
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pfd[0]); close(pfd[1]);
+        snprintf(g_output, sizeof(g_output), "fork() failed: %s\n", strerror(errno));
+        g_out_is_err = 1;
+        set_status("Failed to spawn Python process.");
+        return;
+    }
+    if (pid == 0) {
+        (void)setpgid(0, 0);
+        close(pfd[0]);
+        dup2(pfd[1], STDOUT_FILENO);
+        dup2(pfd[1], STDERR_FILENO);
+        close(pfd[1]);
+        int devnull = open("/dev/null", O_RDONLY);
+        if (devnull >= 0) { dup2(devnull, STDIN_FILENO); close(devnull); }
+        execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+        _exit(127);
+    }
+    close(pfd[1]);
+    int fl = fcntl(pfd[0], F_GETFL, 0);
+    if (fl >= 0) (void)fcntl(pfd[0], F_SETFL, fl | O_NONBLOCK);
+
+    g_run_pid = pid;
+    g_run_fd = pfd[0];
+    g_run_pos = 0;
+    g_run_tab = g_cur_tab;
+    snprintf(g_run_label, sizeof(g_run_label), "%s", lbl);
+    b->err_line = 0;
+    g_out_scroll = 0;
+    g_out_is_err = 0;
+    snprintf(g_output, sizeof(g_output), "[%s] Running %s (PID %d)...\n", lbl, b->name, (int)pid);
+    g_run_pos = strlen(g_output);
+    char msg[192];
+    snprintf(msg, sizeof(msg), "%s running %s (PID %d) - click Stop to cancel", lbl, b->name, (int)pid);
+    set_status(msg);
+}
+
+static int poll_running_proc(void) {
+    int changed = 0;
+    if (g_run_fd >= 0) {
+        char buf[1024];
+        for (int tries = 0; tries < 8; tries++) {
+            ssize_t n = read(g_run_fd, buf, sizeof(buf) - 1);
+            if (n > 0) {
+                size_t room = sizeof(g_output) - 1 - g_run_pos;
+                if ((size_t)n > room) n = (ssize_t)room;
+                if (n > 0) {
+                    memcpy(g_output + g_run_pos, buf, (size_t)n);
+                    g_run_pos += (size_t)n;
+                    g_output[g_run_pos] = '\0';
+                    changed = 1;
+                }
+            } else if (n == 0) {
+                close(g_run_fd);
+                g_run_fd = -1;
+                changed = 1;
+                break;
+            } else {
+                if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+                close(g_run_fd);
+                g_run_fd = -1;
+                changed = 1;
+                break;
+            }
+        }
+    }
+    if (g_run_pid > 0) {
+        int st = 0;
+        pid_t w = waitpid(g_run_pid, &st, WNOHANG);
+        if (w == g_run_pid || (w < 0 && errno == ECHILD)) {
+            if (g_run_fd >= 0) {
+                char buf[512];
+                for (int tries = 0; tries < 8; tries++) {
+                    ssize_t n = read(g_run_fd, buf, sizeof(buf) - 1);
+                    if (n <= 0) break;
+                    size_t room = sizeof(g_output) - 1 - g_run_pos;
+                    if ((size_t)n > room) n = (ssize_t)room;
+                    if (n > 0) {
+                        memcpy(g_output + g_run_pos, buf, (size_t)n);
+                        g_run_pos += (size_t)n;
+                        g_output[g_run_pos] = '\0';
+                    }
+                }
+                close(g_run_fd);
+                g_run_fd = -1;
+            }
+            int rc = (w == g_run_pid && WIFEXITED(st)) ? WEXITSTATUS(st) :
+                     (w == g_run_pid && WIFSIGNALED(st)) ? (128 + WTERMSIG(st)) : 0;
+            g_run_pid = -1;
+            py_buf_t *b = (g_run_tab >= 0 && g_run_tab < g_tab_count) ? &g_tabs[g_run_tab] : &g_tabs[g_cur_tab];
+            g_out_is_err = (rc != 0);
+            if (rc == 0 && strcmp(g_run_label, "Check") == 0) {
+                snprintf(g_output, sizeof(g_output), "[OK] Syntax check passed for %s (0 errors)\n", b->name);
+            }
+            b->err_line = (rc != 0) ? py_parse_traceback_line(g_output, NULL, 0) : 0;
+            char msg[192];
+            if (rc == 0) {
+                snprintf(msg, sizeof(msg), "%s succeeded (RC=0) | %s", g_run_label, b->name);
+            } else {
+                snprintf(msg, sizeof(msg), "Exited RC=%d%s", rc, b->err_line > 0 ? " (error line marked)" : "");
+            }
+            set_status(msg);
+            changed = 1;
+        }
+    }
+    return changed;
 }
 
 /* ==================== REPL ==================== */
@@ -1415,6 +1573,9 @@ int main(int argc, char **argv) {
             }
         }
 
+        if (poll_running_proc()) {
+            render_ui(win);
+        }
         amiga_wb_event_t ev;
         if (amiga_wb_win_poll_event(win, &ev, 30) <= 0) continue;
 
@@ -1435,9 +1596,9 @@ int main(int argc, char **argv) {
                     break;
                 }
                 case 3:  (void)save_current_tab(); break;
-                case 4:  (void)run_python_script(NULL); g_view = VIEW_EDITOR; break;
-                case 5:  (void)run_python_script("check"); g_view = VIEW_EDITOR; break;
-                case 6:  (void)run_python_script("profile"); g_view = VIEW_EDITOR; break;
+                case 4:  start_python_async(NULL); g_view = VIEW_EDITOR; break;
+                case 5:  start_python_async("check"); g_view = VIEW_EDITOR; break;
+                case 6:  start_python_async("profile"); g_view = VIEW_EDITOR; break;
                 case 7:  stop_running(); break;
                 case 8:  g_view = VIEW_REPL; break;
                 case 9:  g_view = VIEW_HELP; break;
@@ -1508,14 +1669,14 @@ int main(int argc, char **argv) {
                 else if (it == 5) open_modal(MOD_FIND, "Find Text or Line Number", "");
                 else if (it == 6) g_theme_idx = (g_theme_idx + 1) % 2;
             } else if (mn == 2) {
-                if (it == 0) { (void)run_python_script(NULL); g_view = VIEW_EDITOR; }
-                else if (it == 1) { (void)run_python_script("check"); g_view = VIEW_EDITOR; }
-                else if (it == 2) { (void)run_python_script("profile"); g_view = VIEW_EDITOR; }
+                if (it == 0) { start_python_async(NULL); g_view = VIEW_EDITOR; }
+                else if (it == 1) { start_python_async("check"); g_view = VIEW_EDITOR; }
+                else if (it == 2) { start_python_async("profile"); g_view = VIEW_EDITOR; }
                 else if (it == 3) stop_running();
             } else if (mn == 3) {
                 if (it == 0) g_view = VIEW_REPL;
                 else if (it == 1) { g_view = VIEW_PIP; pip_refresh_list(); }
-                else if (it == 2) { g_view = VIEW_EDITOR; if (g_tab_count > 1) g_cur_tab = 1; (void)run_python_script(NULL); }
+                else if (it == 2) { g_view = VIEW_EDITOR; if (g_tab_count > 1) g_cur_tab = 1; start_python_async(NULL); }
             } else if (mn == 4) {
                 if (it == 0) { g_view = VIEW_GIT; git_run_op("status", NULL); }
                 else if (it == 1) { g_view = VIEW_GIT; git_run_op("diff", NULL); }
@@ -1579,8 +1740,8 @@ int main(int argc, char **argv) {
                     int ed_h = ((bh - PY_SUBTAB_H) * g_editor_split_pct) / 100;
                     int con_y = body_y + ed_h;
                     if (ev.y >= con_y && ev.y < con_y + 22) {
-                        if (ev.x >= g_w - 224 && ev.x < g_w - 156) (void)run_python_script(NULL);
-                        else if (ev.x >= g_w - 150 && ev.x < g_w - 82) (void)run_python_script("check");
+                        if (ev.x >= g_w - 224 && ev.x < g_w - 156) start_python_async(NULL);
+                        else if (ev.x >= g_w - 150 && ev.x < g_w - 82) start_python_async("check");
                         else if (ev.x >= g_w - 76) { g_output[0] = '\0'; g_tabs[g_cur_tab].err_line = 0; }
                     } else if (ev.y >= con_y + 22) {
                         int err_ln = py_parse_traceback_line(g_output, NULL, 0);
@@ -1648,8 +1809,8 @@ int main(int argc, char **argv) {
             render_ui(win);
         } else if (ev.type == AMIGA_WB_EV_RAWKEY) {
             if (ev.code == 0x50) { g_view = VIEW_HELP; g_help_use_custom = 0; }
-            else if (ev.code == 0x54) { (void)run_python_script(NULL); g_view = VIEW_EDITOR; }
-            else if (ev.code == 0x55) { (void)run_python_script("check"); g_view = VIEW_EDITOR; }
+            else if (ev.code == 0x54) { start_python_async(NULL); g_view = VIEW_EDITOR; }
+            else if (ev.code == 0x55) { start_python_async("check"); g_view = VIEW_EDITOR; }
             else if (ev.code == 0x58) { g_theme_idx = (g_theme_idx + 1) % 2; }
             else if (g_view == VIEW_EDITOR) {
                 py_buf_t *b = &g_tabs[g_cur_tab];

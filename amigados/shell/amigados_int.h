@@ -157,6 +157,8 @@ int  dos_get_local_var(const char *name, char *out, size_t sz);
 const char *dos_cmd_template(const char *cmd);
 int  dcmd_adddatatypes(const char *args);
 int  dcmd_format_wrap(const char *args);
+int  dcmd_eject(const char *args);
+int  dcmd_rescan(const char *args);
 void dos_history_record(const char *line);
 
 #endif /* AMIGAOS68K_AMIGADOS_INT_H */

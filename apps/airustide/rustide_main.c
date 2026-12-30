@@ -172,7 +172,11 @@ static char g_git_branch[64] = "(not loaded)";
 static char g_git_text[RUSTIDE_MAX_OUTPUT];
 static int  g_git_scroll = 0;
 
-static pid_t g_run_pid = -1;
+static pid_t  g_run_pid = -1;
+static int    g_run_fd = -1;
+static size_t g_run_pos = 0;
+static int    g_run_tab = 0;
+static char   g_run_mode[16] = "run";
 
 static const rs_color_theme_t *th(void) { return &g_themes[g_theme_idx]; }
 static void set_status(const char *s) { snprintf(g_status, sizeof(g_status), "%s", s ? s : ""); }
@@ -547,6 +551,160 @@ static int run_rust_action(const char *mode) {
         set_status("Completed cleanly (exit 0).");
     }
     return rc;
+}
+
+static void stop_running(void) {
+    if (g_run_pid > 0) {
+        (void)kill(-g_run_pid, SIGTERM);
+        (void)kill(g_run_pid, SIGTERM);
+        int st = 0;
+        for (int i = 0; i < 4; i++) {
+            if (waitpid(g_run_pid, &st, WNOHANG) > 0) { g_run_pid = -1; break; }
+            usleep(10000);
+        }
+        if (g_run_pid > 0) {
+            (void)kill(-g_run_pid, SIGKILL);
+            (void)kill(g_run_pid, SIGKILL);
+            (void)waitpid(g_run_pid, &st, WNOHANG);
+            g_run_pid = -1;
+        }
+    }
+    if (g_run_fd >= 0) { close(g_run_fd); g_run_fd = -1; }
+    set_status("Stopped running Rust build/process.");
+}
+
+static void start_rust_async(const char *mode) {
+    if (g_run_pid > 0 || g_run_fd >= 0) stop_running();
+    rs_buf_t *b = &g_tabs[g_cur_tab];
+    const char *src_path = b->path;
+    char tmp_src[128];
+    if (save_current_tab() != 0) {
+        snprintf(tmp_src, sizeof(tmp_src), "/tmp/rustide_src_%d.rs", g_cur_tab);
+        FILE *tf = fopen(tmp_src, "wb");
+        if (!tf) { set_status("Failed to save source."); return; }
+        fwrite(b->text, 1, (size_t)b->len, tf);
+        fclose(tf);
+        src_path = tmp_src;
+    }
+    b->err_line = 0;
+    g_out_scroll = 0;
+    g_out_is_err = 0;
+    char cmd[1024];
+    char out_bin[320];
+    snprintf(out_bin, sizeof(out_bin), "/tmp/rustide_out_%d", g_cur_tab);
+
+    if (strcmp(mode, "check") == 0) {
+        snprintf(cmd, sizeof(cmd), "/usr/bin/rustc --emit=check '%s'", src_path);
+    } else if (strcmp(mode, "build") == 0) {
+        snprintf(cmd, sizeof(cmd), "/usr/bin/rustc -o '%s' '%s'", out_bin, src_path);
+    } else if (strcmp(mode, "release") == 0) {
+        snprintf(cmd, sizeof(cmd), "/usr/bin/rustc -O -o '%s' '%s'", out_bin, src_path);
+    } else if (strcmp(mode, "test") == 0) {
+        snprintf(cmd, sizeof(cmd), "/usr/bin/rustc --test -o '%s_test' '%s' && '%s_test'", out_bin, src_path, out_bin);
+    } else {
+        mode = "run";
+        snprintf(cmd, sizeof(cmd), "/usr/bin/rustc -o '%s' '%s' && '%s'", out_bin, src_path, out_bin);
+    }
+
+    int pfd[2];
+    if (pipe(pfd) != 0) {
+        snprintf(g_output, sizeof(g_output), "pipe() failed: %s\n", strerror(errno));
+        g_out_is_err = 1;
+        set_status("Failed to create pipe.");
+        return;
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pfd[0]); close(pfd[1]);
+        snprintf(g_output, sizeof(g_output), "fork() failed: %s\n", strerror(errno));
+        g_out_is_err = 1;
+        set_status("Failed to spawn rustc.");
+        return;
+    }
+    if (pid == 0) {
+        (void)setpgid(0, 0);
+        close(pfd[0]);
+        dup2(pfd[1], STDOUT_FILENO);
+        dup2(pfd[1], STDERR_FILENO);
+        close(pfd[1]);
+        int devnull = open("/dev/null", O_RDONLY);
+        if (devnull >= 0) { dup2(devnull, STDIN_FILENO); close(devnull); }
+        execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+        _exit(127);
+    }
+    close(pfd[1]);
+    int fl = fcntl(pfd[0], F_GETFL, 0);
+    if (fl >= 0) (void)fcntl(pfd[0], F_SETFL, fl | O_NONBLOCK);
+
+    g_run_pid = pid;
+    g_run_fd = pfd[0];
+    g_run_tab = g_cur_tab;
+    snprintf(g_run_mode, sizeof(g_run_mode), "%s", mode);
+    snprintf(g_output, sizeof(g_output), "[%s] Running %s (PID %d)...\n", mode, b->name, (int)pid);
+    g_run_pos = strlen(g_output);
+    char msg[192];
+    snprintf(msg, sizeof(msg), "%s running %s (PID %d)...", mode, b->name, (int)pid);
+    set_status(msg);
+}
+
+static int poll_rust_proc(void) {
+    int changed = 0;
+    if (g_run_fd >= 0) {
+        char buf[1024];
+        for (int tries = 0; tries < 8; tries++) {
+            ssize_t n = read(g_run_fd, buf, sizeof(buf) - 1);
+            if (n > 0) {
+                size_t room = sizeof(g_output) - 1 - g_run_pos;
+                if ((size_t)n > room) n = (ssize_t)room;
+                if (n > 0) {
+                    memcpy(g_output + g_run_pos, buf, (size_t)n);
+                    g_run_pos += (size_t)n;
+                    g_output[g_run_pos] = '\0';
+                    changed = 1;
+                }
+            } else if (n == 0) {
+                close(g_run_fd); g_run_fd = -1; changed = 1; break;
+            } else {
+                if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+                close(g_run_fd); g_run_fd = -1; changed = 1; break;
+            }
+        }
+    }
+    if (g_run_pid > 0) {
+        int st = 0;
+        pid_t w = waitpid(g_run_pid, &st, WNOHANG);
+        if (w == g_run_pid || (w < 0 && errno == ECHILD)) {
+            if (g_run_fd >= 0) {
+                char buf[512];
+                for (int tries = 0; tries < 8; tries++) {
+                    ssize_t n = read(g_run_fd, buf, sizeof(buf) - 1);
+                    if (n <= 0) break;
+                    size_t room = sizeof(g_output) - 1 - g_run_pos;
+                    if ((size_t)n > room) n = (ssize_t)room;
+                    if (n > 0) {
+                        memcpy(g_output + g_run_pos, buf, (size_t)n);
+                        g_run_pos += (size_t)n;
+                        g_output[g_run_pos] = '\0';
+                    }
+                }
+                close(g_run_fd); g_run_fd = -1;
+            }
+            int rc = (w == g_run_pid && WIFEXITED(st)) ? WEXITSTATUS(st) :
+                     (w == g_run_pid && WIFSIGNALED(st)) ? (128 + WTERMSIG(st)) : 0;
+            g_run_pid = -1;
+            rs_buf_t *b = (g_run_tab >= 0 && g_run_tab < g_tab_count) ? &g_tabs[g_run_tab] : &g_tabs[g_cur_tab];
+            g_out_is_err = (rc != 0);
+            if (rc != 0) {
+                int el = rs_parse_error_line(g_output, NULL, 0);
+                if (el > 0) b->err_line = el;
+                set_status("Build/run finished with errors.");
+            } else {
+                set_status("Completed cleanly (exit 0).");
+            }
+            changed = 1;
+        }
+    }
+    return changed;
 }
 
 static void cargo_refresh_crates(void) {
@@ -1038,7 +1196,7 @@ int main(int argc, char **argv) {
         puts(rep);
         return rc;
     }
-    if (do_check) return run_rust_action("check");
+    if (do_check) { int rc = run_rust_action("check"); fputs(g_output, stdout); return rc; }
     if (do_run) { int rc = run_rust_action("run"); fputs(g_output, stdout); if (!init_tab) return rc; }
 
     if (init_tab) {
@@ -1079,6 +1237,9 @@ int main(int argc, char **argv) {
                 render_ui(win);
             }
         }
+        if (poll_rust_proc()) {
+            render_ui(win);
+        }
         amiga_wb_event_t ev;
         if (amiga_wb_win_poll_event(win, &ev, 30) <= 0) continue;
 
@@ -1100,10 +1261,10 @@ int main(int argc, char **argv) {
                 case 4:  do_copy(1); break;
                 case 5:  do_copy(0); break;
                 case 6:  do_paste(); break;
-                case 7:  (void)run_rust_action("run"); g_view = VIEW_EDITOR; break;
-                case 8:  (void)run_rust_action("check"); g_view = VIEW_EDITOR; break;
-                case 9:  (void)run_rust_action("build"); g_view = VIEW_EDITOR; break;
-                case 10: (void)run_rust_action("test"); g_view = VIEW_EDITOR; break;
+                case 7:  start_rust_async("run"); g_view = VIEW_EDITOR; break;
+                case 8:  start_rust_async("check"); g_view = VIEW_EDITOR; break;
+                case 9:  start_rust_async("build"); g_view = VIEW_EDITOR; break;
+                case 10: start_rust_async("test"); g_view = VIEW_EDITOR; break;
                 case 11: (void)run_rust_action("fmt"); g_view = VIEW_EDITOR; break;
                 case 12: cargo_refresh_crates(); g_view = VIEW_CARGO; break;
                 case 13: g_view = VIEW_HELP; g_help_use_custom = 0; break;
@@ -1142,12 +1303,12 @@ int main(int argc, char **argv) {
                 else if (it == 6) open_modal(MOD_FIND, "Find Text or Line Number", "");
                 else if (it == 7) g_theme_idx = (g_theme_idx + 1) % 2;
             } else if (mn == 2) {
-                if (it == 0) (void)run_rust_action("run");
-                else if (it == 1) (void)run_rust_action("check");
-                else if (it == 2) (void)run_rust_action("build");
-                else if (it == 3) (void)run_rust_action("release");
-                else if (it == 4) (void)run_rust_action("test");
-                else if (it == 5) { (void)system("rm -f /tmp/rustide_out_*"); set_status("Cleaned build outputs."); }
+                if (it == 0) start_rust_async("run");
+                else if (it == 1) start_rust_async("check");
+                else if (it == 2) start_rust_async("build");
+                else if (it == 3) start_rust_async("release");
+                else if (it == 4) start_rust_async("test");
+                else if (it == 5) { stop_running(); (void)system("rm -f /tmp/rustide_out_*"); set_status("Cleaned build outputs."); }
                 g_view = VIEW_EDITOR;
             } else if (mn == 3) {
                 if (it == 0 || it == 1) { cargo_refresh_crates(); g_view = VIEW_CARGO; }
@@ -1210,10 +1371,10 @@ int main(int argc, char **argv) {
                     int ed_h = ((bh - RS_SUBTAB_H) * 66) / 100;
                     int con_y = body_y + ed_h;
                     if (ev.y >= con_y && ev.y < con_y + 22) {
-                        if (ev.x >= g_w - 298 && ev.x < g_w - 230) (void)run_rust_action("run");
-                        else if (ev.x >= g_w - 224 && ev.x < g_w - 156) (void)run_rust_action("check");
-                        else if (ev.x >= g_w - 150 && ev.x < g_w - 82) (void)run_rust_action("test");
-                        else if (ev.x >= g_w - 76) { g_output[0] = '\0'; g_tabs[g_cur_tab].err_line = 0; }
+                        if (ev.x >= g_w - 298 && ev.x < g_w - 230) start_rust_async("run");
+                        else if (ev.x >= g_w - 224 && ev.x < g_w - 156) start_rust_async("check");
+                        else if (ev.x >= g_w - 150 && ev.x < g_w - 82) start_rust_async("test");
+                        else if (ev.x >= g_w - 76) { stop_running(); g_output[0] = '\0'; g_tabs[g_cur_tab].err_line = 0; }
                     } else if (ev.y >= con_y + 22) {
                         int el = rs_parse_error_line(g_output, NULL, 0);
                         if (el > 0) {
@@ -1232,7 +1393,7 @@ int main(int argc, char **argv) {
             } else if (g_view == VIEW_CARGO && ev.y < by + 34) {
                 if (ev.x >= 250 && ev.x < 358) open_modal(MOD_NEWPRJ, "New Cargo Project Path", "/tmp/my_rust_app");
                 else if (ev.x >= 366 && ev.x < 452) cargo_refresh_crates();
-                else if (ev.x >= 460 && ev.x < 558) { (void)run_rust_action("test"); g_view = VIEW_EDITOR; }
+                else if (ev.x >= 460 && ev.x < 558) { start_rust_async("test"); g_view = VIEW_EDITOR; }
                 else if (ev.x >= 566 && ev.x < 664) (void)run_rust_action("doc");
                 else if (ev.x >= 672 && ev.x < 764) { (void)run_rust_action("fmt"); g_view = VIEW_EDITOR; }
             } else if (g_view == VIEW_HELP) {
@@ -1274,10 +1435,10 @@ int main(int argc, char **argv) {
             }
         } else if (ev.type == AMIGA_WB_EV_RAWKEY) {
             if (ev.code == 0x50) { g_view = VIEW_HELP; g_help_use_custom = 0; }
-            else if (ev.code == 0x54) { (void)run_rust_action("run"); g_view = VIEW_EDITOR; }
-            else if (ev.code == 0x55) { (void)run_rust_action("check"); g_view = VIEW_EDITOR; }
-            else if (ev.code == 0x56) { (void)run_rust_action("build"); g_view = VIEW_EDITOR; }
-            else if (ev.code == 0x57) { (void)run_rust_action("test"); g_view = VIEW_EDITOR; }
+            else if (ev.code == 0x54) { start_rust_async("run"); g_view = VIEW_EDITOR; }
+            else if (ev.code == 0x55) { start_rust_async("check"); g_view = VIEW_EDITOR; }
+            else if (ev.code == 0x56) { start_rust_async("build"); g_view = VIEW_EDITOR; }
+            else if (ev.code == 0x57) { start_rust_async("test"); g_view = VIEW_EDITOR; }
             else if (ev.code == 0x58) { g_theme_idx = (g_theme_idx + 1) % 2; }
             else if (g_view == VIEW_EDITOR) {
                 rs_buf_t *b = &g_tabs[g_cur_tab];
@@ -1383,7 +1544,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    (void)g_run_pid;
+    stop_running();
     if (rx_h >= 0) amiga_rexx_port_close(rx_h);
     amiga_wb_win_close(win);
     free(g_fb);

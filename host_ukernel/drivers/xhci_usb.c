@@ -36,6 +36,7 @@ typedef struct {
     xhci_trb_t *evt_ring; uint64_t evt_phys;
     uint32_t evt_idx, evt_cycle;
     void *erst;           uint64_t erst_phys;
+    uint32_t port_connected;
 } xhci_ctrl_t;
 
 typedef struct {
@@ -641,6 +642,7 @@ void xhci_poll_events(void) {
 static void usb_hid_poll_all(void) {
     for (int i = 0; i < g_hid_count; i++) usb_hid_arm(&g_hid_devs[i]);
     xhci_poll_events();
+    xhci_poll_hotplug();
 }
 
 void usb_hid_bind(uk_usb_iface_t *u) {
@@ -678,13 +680,19 @@ void usb_hid_bind(uk_usb_iface_t *u) {
 }
 
 /* ==================== USB Mass Storage BOT Driver ==================== */
+#define USB_MSC_MAX_DEVS 8
 typedef struct {
     uk_usb_iface_t u;
     uk_blk_dev_t blk;
     uint32_t tag;
+    uint32_t raw_sector_size;
+    uint8_t  port_num;
+    bool     active;
+    bool     ejected;
+    uint8_t  raw_buf[4096];
 } usb_msc_dev_t;
 
-static usb_msc_dev_t g_msc_devs[4];
+static usb_msc_dev_t g_msc_devs[USB_MSC_MAX_DEVS];
 static int g_msc_count = 0;
 
 static int msc_bot_cmd(usb_msc_dev_t *m, const uint8_t *cdb, uint8_t cdb_len,
@@ -709,10 +717,55 @@ static int msc_bot_cmd(usb_msc_dev_t *m, const uint8_t *cdb, uint8_t cdb_len,
     return csw[12] == 0 ? 0 : -1;
 }
 
+static bool msc_str_has_ci(const char *hay, const char *needle) {
+    if (!hay || !needle || !needle[0]) return false;
+    for (int i = 0; hay[i]; i++) {
+        int j = 0;
+        while (hay[i + j] && needle[j]) {
+            char a = hay[i + j], b = needle[j];
+            if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+            if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+            if (a != b) break;
+            j++;
+        }
+        if (!needle[j]) return true;
+    }
+    return false;
+}
+
 static int msc_read(uk_blk_dev_t *dev, uint64_t lba, uint32_t count, void *buf) {
     usb_msc_dev_t *m = (usb_msc_dev_t *)dev->priv;
+    if (!m || !m->active || !dev->present) return -1;
     xhci_dev_t *d = (xhci_dev_t *)m->u.ctrl_priv;
     uint32_t max_len = (d && d->dma_max_len) ? d->dma_max_len : 16384U;
+    uint32_t raw_ssz = m->raw_sector_size ? m->raw_sector_size : 512U;
+
+    /* Optical / 2048B-sector translation to 512B logical sectors */
+    if (raw_ssz == 2048U && dev->sector_size == 512U) {
+        uint64_t cur = lba;
+        uint64_t end = lba + count;
+        uint8_t *dst = (uint8_t *)buf;
+        while (cur < end) {
+            uint32_t cd_lba = (uint32_t)(cur >> 2);
+            uint32_t sub = (uint32_t)(cur & 3U);
+            uint32_t rem512 = (uint32_t)(end - cur);
+            uint32_t need_cd = (sub + rem512 + 3U) >> 2;
+            if (need_cd > 2U) need_cd = 2U; /* fits in m->raw_buf (4096 B) */
+            uint8_t cdb[10] = {0x28, 0, (uint8_t)(cd_lba>>24), (uint8_t)(cd_lba>>16),
+                               (uint8_t)(cd_lba>>8), (uint8_t)cd_lba,
+                               0, (uint8_t)(need_cd>>8), (uint8_t)need_cd, 0};
+            if (msc_bot_cmd(m, cdb, 10, true, m->raw_buf, need_cd * 2048U) != 0) return -1;
+            uint32_t off_b = sub * 512U;
+            uint32_t avail_b = need_cd * 2048U - off_b;
+            uint32_t take_b = rem512 * 512U;
+            if (take_b > avail_b) take_b = avail_b;
+            kmemcpy(dst, m->raw_buf + off_b, take_b);
+            dst += take_b;
+            cur += take_b >> 9;
+        }
+        return 0;
+    }
+
     uint32_t ssz = dev->sector_size ? dev->sector_size : 512U;
     uint32_t max_secs = max_len / ssz;
     if (max_secs == 0) max_secs = 1;
@@ -733,6 +786,7 @@ static int msc_read(uk_blk_dev_t *dev, uint64_t lba, uint32_t count, void *buf) 
 
 static int msc_write(uk_blk_dev_t *dev, uint64_t lba, uint32_t count, const void *buf) {
     usb_msc_dev_t *m = (usb_msc_dev_t *)dev->priv;
+    if (!m || !m->active || !dev->present || dev->read_only) return -1;
     xhci_dev_t *d = (xhci_dev_t *)m->u.ctrl_priv;
     uint32_t max_len = (d && d->dma_max_len) ? d->dma_max_len : 16384U;
     uint32_t ssz = dev->sector_size ? dev->sector_size : 512U;
@@ -752,26 +806,69 @@ static int msc_write(uk_blk_dev_t *dev, uint64_t lba, uint32_t count, const void
     }
     return 0;
 }
-static int msc_flush(uk_blk_dev_t *d) { (void)d; return 0; }
+
+static int msc_flush(uk_blk_dev_t *dev) {
+    usb_msc_dev_t *m = (usb_msc_dev_t *)dev->priv;
+    if (!m || !m->active || !dev->present || dev->read_only) return 0;
+    uint8_t sync_cdb[10] = {0x35, 0, 0, 0, 0, 0, 0, 0, 0, 0}; /* SYNCHRONIZE CACHE(10) */
+    (void)msc_bot_cmd(m, sync_cdb, 10, false, NULL, 0);
+    return 0;
+}
+
+static int msc_eject(uk_blk_dev_t *dev) {
+    usb_msc_dev_t *m = (usb_msc_dev_t *)dev->priv;
+    if (!m) return -1;
+    if (m->active && dev->present) {
+        if (!dev->read_only) (void)msc_flush(dev);
+        uint8_t allow_cdb[6] = {0x1E, 0, 0, 0, 0, 0}; /* ALLOW MEDIUM REMOVAL */
+        (void)msc_bot_cmd(m, allow_cdb, 6, false, NULL, 0);
+        uint8_t stop_cdb[6] = {0x1B, 0, 0, 0, 0x02, 0}; /* START STOP UNIT: LoEj=1, Start=0 */
+        (void)msc_bot_cmd(m, stop_cdb, 6, false, NULL, 0);
+    }
+    m->ejected = true;
+    m->active = false;
+    dev->present = false;
+    uk_blk_notify_change();
+    kprintf("[USB-MSC] Safely ejected %s (%s)\n", dev->name, dev->model);
+    return 0;
+}
 
 void usb_msc_bind(uk_usb_iface_t *u) {
-    if (g_msc_count >= 4 || !u->ep_in || !u->ep_out) {
-        kprintf("[USB-MSC] Skip slot=%u (count=%d ep_in=0x%x ep_out=0x%x)\n",
-                u->slot_id, g_msc_count, u->ep_in, u->ep_out);
+    if (!u->ep_in || !u->ep_out) {
+        kprintf("[USB-MSC] Skip slot=%u (ep_in=0x%x ep_out=0x%x)\n",
+                u->slot_id, u->ep_in, u->ep_out);
         return;
     }
-    usb_msc_dev_t *m = &g_msc_devs[g_msc_count];
+    xhci_dev_t *xd = (xhci_dev_t *)u->ctrl_priv;
+    int slot_idx = -1;
+    for (int i = 0; i < g_msc_count; i++) {
+        if (!g_msc_devs[i].active) { slot_idx = i; break; }
+    }
+    if (slot_idx < 0) {
+        if (g_msc_count >= USB_MSC_MAX_DEVS) {
+            kprintf("[USB-MSC] Skip slot=%u (table full %d)\n", u->slot_id, g_msc_count);
+            return;
+        }
+        slot_idx = g_msc_count++;
+    }
+    usb_msc_dev_t *m = &g_msc_devs[slot_idx];
     kmemset(m, 0, sizeof(*m));
     m->u = *u;
+    m->port_num = xd ? xd->port_num : 0;
 
     uint8_t inq_cdb[6] = {0x12, 0, 0, 0, 36, 0};
     uint8_t inq[36];
     kmemset(inq, 0, sizeof(inq));
     (void)msc_bot_cmd(m, inq_cdb, 6, true, inq, 36);
 
+    uint8_t pdt = inq[0] & 0x1FU;
+    bool rmb = (inq[1] & 0x80U) != 0U;
+    bool is_optical = (pdt == 0x05U) || (u->iface_subclass == 0x02U) || (u->iface_subclass == 0x05U);
+    bool is_ro = is_optical;
+
     /* Real USB flash drives commonly return UNIT ATTENTION on initial TUR / READ CAPACITY */
     uint64_t total_secs = 0;
-    uint32_t blk_sz = 512;
+    uint32_t blk_sz = is_optical ? 2048U : 512U;
     int got_cap = 0;
     for (int tries = 0; tries < 10; tries++) {
         uint8_t tur[6] = {0};
@@ -803,7 +900,7 @@ void usb_msc_bind(uk_usb_iface_t *u) {
                     break;
                 }
             }
-            if (blk_sz == 0) blk_sz = 512;
+            if (blk_sz == 0) blk_sz = is_optical ? 2048U : 512U;
             total_secs = (uint64_t)last_lba + 1ULL;
             got_cap = 1;
             break;
@@ -820,18 +917,63 @@ void usb_msc_bind(uk_usb_iface_t *u) {
         return;
     }
 
-    ksnprintf(m->blk.name, sizeof(m->blk.name), "usb%d", g_msc_count);
-    kmemcpy(m->blk.model, inq + 8, 24);
-    m->blk.model[24] = '\0';
-    m->blk.total_sectors = total_secs;
-    m->blk.sector_size   = blk_sz;
-    m->blk.removable     = true;
-    m->blk.priv          = m;
-    m->blk.read          = msc_read;
-    m->blk.write         = msc_write;
-    m->blk.flush         = msc_flush;
-    g_msc_count++;
+    /* Check hardware write-protect flag on non-optical drives via MODE SENSE(6) */
+    if (!is_optical) {
+        uint8_t ms_cdb[6] = {0x1A, 0, 0x3F, 0, 192, 0};
+        uint8_t ms_buf[192];
+        kmemset(ms_buf, 0, sizeof(ms_buf));
+        if (msc_bot_cmd(m, ms_cdb, 6, true, ms_buf, sizeof(ms_buf)) == 0) {
+            if (ms_buf[2] & 0x80U) is_ro = true; /* WP bit */
+        }
+    }
+
+    char model[40];
+    kmemset(model, 0, sizeof(model));
+    kmemcpy(model, inq + 8, 24);
+    model[24] = '\0';
+
+    uint8_t dtype = UK_BLK_TYPE_USB_STICK;
+    if (is_optical) {
+        dtype = UK_BLK_TYPE_OPTICAL;
+    } else if (msc_str_has_ci(model, "SD") || msc_str_has_ci(model, "MMC") ||
+               msc_str_has_ci(model, "CARD") || msc_str_has_ci(model, "READER")) {
+        dtype = UK_BLK_TYPE_SD;
+    } else if (rmb) {
+        dtype = UK_BLK_TYPE_USB_STICK;
+    } else {
+        dtype = UK_BLK_TYPE_USB_HDD;
+    }
+
+    m->raw_sector_size = blk_sz;
+    if (blk_sz == 2048U) {
+        m->blk.sector_size   = 512U;
+        m->blk.total_sectors = total_secs * 4ULL;
+        is_ro = true;
+    } else {
+        m->blk.sector_size   = blk_sz ? blk_sz : 512U;
+        m->blk.total_sectors = total_secs;
+    }
+
+    ksnprintf(m->blk.name, sizeof(m->blk.name), "usb%d", slot_idx);
+    kstrncpy(m->blk.model, model[0] ? model : (is_optical ? "USB Optical Drive" : "USB Storage"), sizeof(m->blk.model));
+    m->blk.read_only = is_ro;
+    m->blk.removable = true;
+    m->blk.present   = true;
+    m->blk.dev_type  = dtype;
+    m->blk.priv      = m;
+    m->blk.read      = msc_read;
+    m->blk.write     = msc_write;
+    m->blk.flush     = msc_flush;
+    m->blk.eject     = msc_eject;
+    m->active        = true;
+    m->ejected       = false;
     uk_blk_register(&m->blk);
+    kprintf("[USB-MSC] Classified %s type=%u (%s) %s\n",
+            m->blk.name, (unsigned)dtype,
+            dtype == UK_BLK_TYPE_OPTICAL ? "Optical" :
+            dtype == UK_BLK_TYPE_SD ? "SD Card" :
+            dtype == UK_BLK_TYPE_USB_HDD ? "USB HDD" : "USB Stick",
+            is_ro ? "RO" : "RW");
 }
 
 static void usb_bind_iface(uk_usb_iface_t *cur) {
@@ -1190,7 +1332,53 @@ static void xhci_probe_one(const pci_dev_t *d) {
     }
     timer_sleep_ms(100);
     for (uint8_t p = 1; p <= x->max_ports && p <= 32; p++) {
-        xhci_enum_port(x, p);
+        volatile uint8_t *pr = x->op + 0x400 + (uint32_t)(p - 1) * 0x10;
+        if (xr32(pr, 0) & 1U) {
+            x->port_connected |= (1U << (p - 1));
+            xhci_enum_port(x, p);
+        }
+    }
+}
+
+void xhci_poll_hotplug(void) {
+    static uint64_t s_last_ms = 0;
+    uint64_t now = timer_ms();
+    if (s_last_ms != 0 && (now - s_last_ms) < 250ULL) return;
+    s_last_ms = now;
+
+    for (int ci = 0; ci < g_xhci_count; ci++) {
+        xhci_ctrl_t *x = &g_xhcis[ci];
+        if (!x->op) continue;
+        for (uint8_t p = 1; p <= x->max_ports && p <= 32; p++) {
+            volatile uint8_t *pr = x->op + 0x400 + (uint32_t)(p - 1) * 0x10;
+            uint32_t ps = xr32(pr, 0);
+            bool ccs = (ps & 1U) != 0U;
+            bool was = (x->port_connected & (1U << (p - 1))) != 0U;
+            if (ps & (1U << 17)) { /* Clear RW1C CSC */
+                xw32(pr, 0, (ps & 0x0E00C3E0U) | (1U << 17));
+            }
+            if (ccs && !was) {
+                x->port_connected |= (1U << (p - 1));
+                timer_sleep_ms(100); /* Debounce attach */
+                kprintf("[XHCI] Hotplug attach on ctrl #%d port %u\n", ci, p);
+                xhci_enum_port(x, p);
+            } else if (!ccs && was) {
+                x->port_connected &= ~(1U << (p - 1));
+                kprintf("[XHCI] Hotplug detach on ctrl #%d port %u\n", ci, p);
+                for (int i = 0; i < g_msc_count; i++) {
+                    usb_msc_dev_t *m = &g_msc_devs[i];
+                    if (m->active && m->port_num == p) {
+                        xhci_dev_t *xd = (xhci_dev_t *)m->u.ctrl_priv;
+                        if (xd && xd->ctrl == x) {
+                            m->active = false;
+                            m->ejected = true;
+                            m->blk.present = false;
+                            uk_blk_notify_change();
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

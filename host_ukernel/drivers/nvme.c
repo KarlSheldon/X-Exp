@@ -311,6 +311,8 @@ static void nvme_probe_one(const pci_dev_t *d) {
     kstrncpy(c->blk.model, model[0] ? model : "NVMe M.2 SSD", sizeof(c->blk.model));
     c->blk.total_sectors = nsze;
     c->blk.sector_size   = sec_sz;
+    c->blk.present       = true;
+    c->blk.dev_type      = UK_BLK_TYPE_DISK;
     c->blk.priv          = c;
     c->blk.read          = nvme_blk_read;
     c->blk.write         = nvme_blk_write;

@@ -1849,6 +1849,7 @@ static const struct { const char *name; int (*fn)(const char *); } g_cmd_disp[] 
     { "BZIP2", dcmd_bzip2 }, { "BUNZIP2", dcmd_bunzip2 }, { "XZ", dcmd_xz },
     { "UNXZ", dcmd_unxz }, { "TAR", dcmd_tar }, { "MOUNTIMAGE", dcmd_mountimage },
     { "UNMOUNT", dcmd_unmount }, { "DISMOUNT", dcmd_unmount }, { "DTINFO", dcmd_dtinfo },
+    { "EJECT", dcmd_eject }, { "RESCAN", dcmd_rescan }, { "MOUNTUSB", dcmd_rescan },
     { "UNARC", dcmd_unarc_cli },
     { "HDPART", cmd_hdpart }, { "FORMAT", dcmd_format_wrap }, { "HDINSTALL", cmd_hdinstall },
     { "HDTOOLBOX", cmd_hdtoolbox },

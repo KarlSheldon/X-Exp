@@ -162,13 +162,31 @@ const pci_dev_t *pci_get_dev(int idx) {
 /* Block device registry */
 static uk_blk_dev_t *g_blks[UK_BLK_MAX_DEVS];
 static int g_blk_count = 0;
+static uint32_t g_blk_gen = 1U;
+
+uint32_t uk_blk_generation(void) { return g_blk_gen; }
+void uk_blk_notify_change(void) { g_blk_gen++; }
 
 int uk_blk_register(uk_blk_dev_t *dev) {
-    if (!dev || g_blk_count >= UK_BLK_MAX_DEVS) return -1;
+    if (!dev) return -1;
+    dev->present = true;
+    for (int i = 0; i < g_blk_count; i++) {
+        if (g_blks[i] == dev) {
+            g_blk_gen++;
+            uint64_t mb = (dev->total_sectors * dev->sector_size) / (1024ULL * 1024ULL);
+            kprintf("[BLK] Re-attached %s (%s): %lu sectors x %uB (%lu MiB)%s\n",
+                    dev->name, dev->model, dev->total_sectors, dev->sector_size, mb,
+                    dev->read_only ? " [RO]" : "");
+            return i;
+        }
+    }
+    if (g_blk_count >= UK_BLK_MAX_DEVS) return -1;
     g_blks[g_blk_count++] = dev;
+    g_blk_gen++;
     uint64_t mb = (dev->total_sectors * dev->sector_size) / (1024ULL * 1024ULL);
-    kprintf("[BLK] Registered %s (%s): %lu sectors x %uB (%lu MiB)\n",
-            dev->name, dev->model, dev->total_sectors, dev->sector_size, mb);
+    kprintf("[BLK] Registered %s (%s): %lu sectors x %uB (%lu MiB)%s\n",
+            dev->name, dev->model, dev->total_sectors, dev->sector_size, mb,
+            dev->read_only ? " [RO]" : "");
     return g_blk_count - 1;
 }
 

@@ -5717,3 +5717,38 @@ int dcmd_format_wrap(const char *args) {
     dos_free_args(ra);
     return cmd_format(out);
 }
+
+int dcmd_eject(const char *args) {
+    char tok[64] = "";
+    const char *p = args ? args : "";
+    dos_tok(&p, tok, sizeof(tok));
+    if (!tok[0]) {
+        kcon_puts("Usage: Eject <volume:|device>  (e.g. Eject USB0:, Eject CD0:, Eject SD0:)\n");
+        return 5;
+    }
+    char msg[160];
+    msg[0] = '\0';
+    int rc = vfs_eject(tok, msg, sizeof(msg));
+    if (msg[0]) kcon_printf("%s\n", msg);
+    if (rc == 0 && wb_desktop_is_running()) wb_desktop_refresh_volumes();
+    return rc == 0 ? 0 : 10;
+}
+
+int dcmd_rescan(const char *args) {
+    (void)args;
+    int changes = vfs_poll_hotplug(true);
+    int n = vfs_mount_count();
+    kcon_printf("Rescan complete: %d mounted volume(s) (%d change(s)).\n", n, changes);
+    for (int i = 0; i < n; i++) {
+        k68_mount_t *mt = vfs_get_mount(i);
+        if (!mt || !mt->mnt) continue;
+        const char *tn = vfs_dev_type_name(mt->dev_type);
+        const char *fsn = (mt->mnt->drv && mt->mnt->drv->name) ? mt->mnt->drv->name : "?";
+        bool ro = mt->write_locked || (mt->mnt->drv && mt->mnt->drv->read_only) || (mt->dev_type == K68_DEV_OPTICAL);
+        kcon_printf("  %-5s -> %-10s [%-7s] %-9s %s '%s'\n",
+                    mt->dev_name, mt->mount_path, fsn, tn, ro ? "RO" : "RW",
+                    mt->mnt->label[0] ? mt->mnt->label : mt->dev_name);
+    }
+    if (wb_desktop_is_running()) wb_desktop_refresh_volumes();
+    return 0;
+}

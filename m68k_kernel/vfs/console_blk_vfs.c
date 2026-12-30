@@ -323,39 +323,69 @@ static int pv_bdev_flush(fs_bdev_t *bd) {
     return (int)pv_r32(KPV_BLK_BASE + 0x28);
 }
 
+static uint32_t g_last_blk_gen = 0U;
+
+static void k68_blk_load_slot(int i) {
+    if (i < 0 || i >= K68_MAX_BLKDEVS) return;
+    k68_disk_t *dk = &g_disks[i];
+    k68_memset(dk, 0, sizeof(*dk));
+    dk->pv_index = i;
+    pv_w32(KPV_BLK_BASE + 0x04, (uint32_t)i);
+    dk->sector_size = pv_r32(KPV_BLK_BASE + 0x08);
+    if (!dk->sector_size) dk->sector_size = 512;
+    uint32_t lo = pv_r32(KPV_BLK_BASE + 0x0C), hi = pv_r32(KPV_BLK_BASE + 0x10);
+    dk->total_sectors = ((uint64_t)hi << 32) | lo;
+    uint32_t fl = pv_r32(KPV_BLK_BASE + 0x2C);
+    dk->read_only = (fl & 1U) != 0U;
+    dk->removable = (fl & 2U) != 0U;
+    dk->present   = (fl & 4U) != 0U;
+    dk->dev_type  = (uint8_t)((fl >> 8) & 0xFFU);
+
+    pv_w32(KPV_BLK_BASE + 0x20, (uint32_t)(uintptr_t)dk->name);
+    pv_w32(KPV_BLK_BASE + 0x24, 4); /* copy name */
+    pv_w32(KPV_BLK_BASE + 0x20, (uint32_t)(uintptr_t)dk->model);
+    pv_w32(KPV_BLK_BASE + 0x24, 5); /* copy model */
+
+    dk->bdev.total_sectors = dk->total_sectors;
+    dk->bdev.sector_size   = dk->sector_size;
+    dk->bdev.part_lba      = 0;
+    dk->bdev.ctx           = dk;
+    dk->bdev.read          = pv_bdev_read;
+    dk->bdev.write         = pv_bdev_write;
+    dk->bdev.flush         = pv_bdev_flush;
+}
+
 void k68_blk_init(void) {
     g_disk_count = 0;
     uint32_t n = pv_r32(KPV_BLK_BASE + 0x00);
     if (n > K68_MAX_BLKDEVS) n = K68_MAX_BLKDEVS;
     for (uint32_t i = 0; i < n; i++) {
-        k68_disk_t *dk = &g_disks[g_disk_count++];
-        k68_memset(dk, 0, sizeof(*dk));
-        dk->pv_index = (int)i;
-        pv_w32(KPV_BLK_BASE + 0x04, i);
-        dk->sector_size = pv_r32(KPV_BLK_BASE + 0x08);
-        if (!dk->sector_size) dk->sector_size = 512;
-        uint32_t lo = pv_r32(KPV_BLK_BASE + 0x0C), hi = pv_r32(KPV_BLK_BASE + 0x10);
-        dk->total_sectors = ((uint64_t)hi << 32) | lo;
-
-        pv_w32(KPV_BLK_BASE + 0x20, (uint32_t)(uintptr_t)dk->name);
-        pv_w32(KPV_BLK_BASE + 0x24, 4); /* copy name */
-        pv_w32(KPV_BLK_BASE + 0x20, (uint32_t)(uintptr_t)dk->model);
-        pv_w32(KPV_BLK_BASE + 0x24, 5); /* copy model */
-
-        dk->bdev.total_sectors = dk->total_sectors;
-        dk->bdev.sector_size   = dk->sector_size;
-        dk->bdev.part_lba      = 0;
-        dk->bdev.ctx           = dk;
-        dk->bdev.read          = pv_bdev_read;
-        dk->bdev.write         = pv_bdev_write;
-        dk->bdev.flush         = pv_bdev_flush;
+        k68_blk_load_slot((int)i);
+        g_disk_count++;
     }
+    g_last_blk_gen = pv_r32(KPV_BLK_BASE + 0x30);
 }
+
 int k68_blk_count(void) { return g_disk_count; }
 k68_disk_t *k68_blk_get(int idx) { return (idx >= 0 && idx < g_disk_count) ? &g_disks[idx] : NULL; }
 k68_disk_t *k68_blk_find(const char *name) {
     for (int i = 0; i < g_disk_count; i++) if (k68_stricmp(g_disks[i].name, name) == 0) return &g_disks[i];
     return NULL;
+}
+int k68_blk_flush(k68_disk_t *dk) {
+    if (!dk || !dk->present) return -1;
+    if (dk->read_only) return 0;
+    pv_w32(KPV_BLK_BASE + 0x04, (uint32_t)dk->pv_index);
+    pv_w32(KPV_BLK_BASE + 0x24, 3);
+    return (int)pv_r32(KPV_BLK_BASE + 0x28);
+}
+int k68_blk_eject(k68_disk_t *dk) {
+    if (!dk) return -1;
+    pv_w32(KPV_BLK_BASE + 0x04, (uint32_t)dk->pv_index);
+    pv_w32(KPV_BLK_BASE + 0x24, 6);
+    int rc = (int)pv_r32(KPV_BLK_BASE + 0x28);
+    dk->present = false;
+    return rc;
 }
 
 /* ==================== RAM: In-Memory Filesystem ==================== */
@@ -495,8 +525,53 @@ int vfs_remove_mount_slot(int idx) {
     return 0;
 }
 
+const char *vfs_dev_type_name(uint8_t dev_type) {
+    switch (dev_type) {
+        case K68_DEV_USB_STICK: return "USB Stick";
+        case K68_DEV_SD:        return "SD Card";
+        case K68_DEV_USB_HDD:   return "USB Drive";
+        case K68_DEV_OPTICAL:   return "Optical Drive";
+        default:                return "Disk";
+    }
+}
+
+static bool vfs_dev_name_in_use(const char *nm) {
+    for (int i = 0; i < g_mount_count; i++) {
+        if (k68_stricmp(g_mounts[i].dev_name, nm) == 0) return true;
+    }
+    return false;
+}
+
+static void vfs_pick_dev_name(const k68_disk_t *dk, bool superfloppy, int *dh_idx,
+                              char *dn, size_t dn_sz, char *mp, size_t mp_sz) {
+    const char *pfx = "DH";
+    const char *mp_pfx = "/mnt/dh";
+    int start = 1;
+    if (dk->dev_type == K68_DEV_OPTICAL) {
+        pfx = "CD"; mp_pfx = "/mnt/cd"; start = 0;
+    } else if (dk->dev_type == K68_DEV_SD) {
+        pfx = "SD"; mp_pfx = "/mnt/sd"; start = 0;
+    } else if (dk->dev_type == K68_DEV_USB_STICK || dk->dev_type == K68_DEV_USB_HDD || dk->removable) {
+        pfx = "USB"; mp_pfx = "/mnt/usb"; start = 0;
+    } else if (superfloppy) {
+        pfx = "DF"; mp_pfx = "/mnt/df"; start = 0;
+    } else {
+        start = dh_idx ? *dh_idx : 1;
+    }
+    for (int idx = start; idx < 32; idx++) {
+        k68_snprintf(dn, dn_sz, "%s%d", pfx, idx);
+        if (!vfs_dev_name_in_use(dn)) {
+            k68_snprintf(mp, mp_sz, "%s%d", mp_pfx, idx);
+            if (k68_strcmp(pfx, "DH") == 0 && dh_idx) *dh_idx = idx + 1;
+            return;
+        }
+    }
+    k68_snprintf(dn, dn_sz, "DH%d", g_mount_count);
+    k68_snprintf(mp, mp_sz, "/mnt/dh%d", g_mount_count);
+}
+
 int vfs_mount_partition(const char *dev_name, const char *mnt_path, k68_disk_t *dk, uint64_t lba, uint64_t secs) {
-    if (g_mount_count >= K68_MAX_MOUNTS) return -1;
+    if (g_mount_count >= K68_MAX_MOUNTS || !dk || !dk->present) return -1;
     k68_mount_t *mt = &g_mounts[g_mount_count];
     k68_memset(mt, 0, sizeof(*mt));
     mt->bdev = dk->bdev;
@@ -511,6 +586,9 @@ int vfs_mount_partition(const char *dev_name, const char *mnt_path, k68_disk_t *
     mt->part_lba = lba;
     mt->part_secs = secs;
     mt->is_sys = (k68_strcmp(mnt_path, "/sys") == 0);
+    mt->removable = dk->removable;
+    mt->dev_type = dk->dev_type;
+    mt->write_locked = dk->read_only || drv->read_only || (dk->dev_type == K68_DEV_OPTICAL);
     mt->buffers = 30;
     g_mount_count++;
     return 0;
@@ -526,6 +604,15 @@ static bool pfs3_has_startup_seq(k68_disk_t *dk, uint64_t lba, uint64_t secs) {
     bool ok = (m->drv && m->drv->stat && m->drv->stat(m, "/S/Startup-Sequence", &st) == 0);
     if (g_pfs3_driver.unmount) g_pfs3_driver.unmount(m);
     return ok;
+}
+
+static bool vfs_disk_has_mount(const char *disk_name, uint64_t start_lba) {
+    for (int i = 0; i < g_mount_count; i++) {
+        if (k68_stricmp(g_mounts[i].disk_name, disk_name) == 0 && g_mounts[i].part_lba == start_lba) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void vfs_rescan_and_mount(void) {
@@ -558,6 +645,7 @@ void vfs_rescan_and_mount(void) {
     uint64_t sys_lba = 0, sys_secs = 0;
     if (had_sys) {
         for (int d = 0; d < g_disk_count && sys_d < 0; d++) {
+            if (!g_disks[d].present) continue;
             if (k68_stricmp(g_disks[d].name, prev_sys_disk) != 0) continue;
             part_table_t pt;
             if (part_read(&g_disks[d].bdev, &pt) != 0) continue;
@@ -574,6 +662,7 @@ void vfs_rescan_and_mount(void) {
         int fb_d = -1; uint64_t fb_lba = 0, fb_secs = 0;
         for (int d = 0; d < g_disk_count && sys_d < 0; d++) {
             k68_disk_t *dk = &g_disks[d];
+            if (!dk->present || dk->dev_type == K68_DEV_OPTICAL) continue;
             part_table_t pt;
             if (part_read(&dk->bdev, &pt) != 0 || pt.scheme == PART_SCHEME_NONE) continue;
             for (int p = 0; p < pt.count; p++) {
@@ -601,13 +690,20 @@ void vfs_rescan_and_mount(void) {
 
     for (int d = 0; d < g_disk_count; d++) {
         k68_disk_t *dk = &g_disks[d];
+        if (!dk->present) continue;
         part_table_t pt;
         if (part_read(&dk->bdev, &pt) != 0) continue;
-        if (pt.scheme == PART_SCHEME_NONE) {
+        if (pt.scheme == PART_SCHEME_NONE || dk->dev_type == K68_DEV_OPTICAL) {
             char dn[16], mp[32];
-            k68_snprintf(dn, sizeof(dn), "DF%d", d);
-            k68_snprintf(mp, sizeof(mp), "/mnt/df%d", d);
-            vfs_mount_partition(dn, mp, dk, 0, dk->total_sectors);
+            vfs_pick_dev_name(dk, true, &dh_idx, dn, sizeof(dn), mp, sizeof(mp));
+            if (vfs_mount_partition(dn, mp, dk, 0, dk->total_sectors) != 0 && pt.scheme != PART_SCHEME_NONE) {
+                for (int p = 0; p < pt.count; p++) {
+                    const part_entry_t *e = &pt.entries[p];
+                    if (!e->num_sectors) continue;
+                    vfs_pick_dev_name(dk, false, &dh_idx, dn, sizeof(dn), mp, sizeof(mp));
+                    (void)vfs_mount_partition(dn, mp, dk, e->start_lba, e->num_sectors);
+                }
+            }
             continue;
         }
         for (int p = 0; p < pt.count; p++) {
@@ -620,14 +716,225 @@ void vfs_rescan_and_mount(void) {
             const fs_driver_t *drv = fs_probe_bdev(&test);
             if (!drv) continue;
             char dn[16], mp[32];
-            k68_snprintf(dn, sizeof(dn), "DH%d", dh_idx);
-            k68_snprintf(mp, sizeof(mp), "/mnt/dh%d", dh_idx);
-            dh_idx++;
+            if (d == sys_d) {
+                k68_snprintf(dn, sizeof(dn), "DH%d", dh_idx);
+                k68_snprintf(mp, sizeof(mp), "/mnt/dh%d", dh_idx);
+                dh_idx++;
+            } else {
+                vfs_pick_dev_name(dk, false, &dh_idx, dn, sizeof(dn), mp, sizeof(mp));
+            }
             vfs_mount_partition(dn, mp, dk, e->start_lba, e->num_sectors);
         }
     }
     extern void hmem_rad_remount_all(void);
     hmem_rad_remount_all();
+    g_last_blk_gen = pv_r32(KPV_BLK_BASE + 0x30);
+}
+
+int vfs_poll_hotplug(bool force) {
+    if (force) {
+        pv_w32(KPV_BLK_BASE + 0x24, 7); /* trigger host xHCI hotplug scan */
+    }
+    uint32_t gen = pv_r32(KPV_BLK_BASE + 0x30);
+    if (!force && gen == g_last_blk_gen) return 0;
+    g_last_blk_gen = gen;
+
+    uint32_t n = pv_r32(KPV_BLK_BASE + 0x00);
+    if (n > K68_MAX_BLKDEVS) n = K68_MAX_BLKDEVS;
+    for (uint32_t i = 0; i < n; i++) {
+        k68_blk_load_slot((int)i);
+    }
+    g_disk_count = (int)n;
+
+    int changes = 0;
+    /* 1. Unmount non-SYS volumes whose backing physical disk disappeared */
+    for (int i = g_mount_count - 1; i >= 0; i--) {
+        k68_mount_t *mt = &g_mounts[i];
+        if (mt->is_sys || mt->is_virtual || !mt->disk_name[0]) continue;
+        k68_disk_t *dk = k68_blk_find(mt->disk_name);
+        if (!dk || !dk->present) {
+            kcon_printf("[VFS] Detached volume %s: (%s)\n", mt->dev_name, mt->disk_name);
+            vfs_remove_mount_slot(i);
+            changes++;
+        }
+    }
+
+    /* 2. Auto-mount any newly present disk partitions / superfloppies / optical discs */
+    int dh_idx = 1;
+    for (int d = 0; d < g_disk_count; d++) {
+        k68_disk_t *dk = &g_disks[d];
+        if (!dk->present) continue;
+        /* Skip if SYS: disk already has its mounts */
+        bool is_sys_disk = false;
+        for (int i = 0; i < g_mount_count; i++) {
+            if (g_mounts[i].is_sys && k68_stricmp(g_mounts[i].disk_name, dk->name) == 0) {
+                is_sys_disk = true; break;
+            }
+        }
+        if (is_sys_disk) continue;
+        part_table_t pt;
+        if (part_read(&dk->bdev, &pt) != 0) continue;
+        if (pt.scheme == PART_SCHEME_NONE || dk->dev_type == K68_DEV_OPTICAL) {
+            if (vfs_disk_has_mount(dk->name, 0)) continue;
+            char dn[16], mp[32];
+            vfs_pick_dev_name(dk, true, &dh_idx, dn, sizeof(dn), mp, sizeof(mp));
+            if (vfs_mount_partition(dn, mp, dk, 0, dk->total_sectors) == 0) {
+                k68_mount_t *nm = &g_mounts[g_mount_count - 1];
+                const char *fsn = (nm->mnt && nm->mnt->drv) ? nm->mnt->drv->name : "FS";
+                kcon_printf("[VFS] Auto-mounted %s: (%s, %s, %s) on %s\n",
+                            nm->dev_name, vfs_dev_type_name(dk->dev_type), fsn,
+                            nm->write_locked ? "RO" : "RW", dk->name);
+                changes++;
+            }
+            continue;
+        }
+        for (int p = 0; p < pt.count; p++) {
+            const part_entry_t *e = &pt.entries[p];
+            if (!e->num_sectors) continue;
+            if (vfs_disk_has_mount(dk->name, e->start_lba)) continue;
+            fs_bdev_t test = dk->bdev;
+            test.part_lba = e->start_lba;
+            test.total_sectors = e->num_sectors;
+            const fs_driver_t *drv = fs_probe_bdev(&test);
+            if (!drv) continue;
+            char dn[16], mp[32];
+            vfs_pick_dev_name(dk, false, &dh_idx, dn, sizeof(dn), mp, sizeof(mp));
+            if (vfs_mount_partition(dn, mp, dk, e->start_lba, e->num_sectors) == 0) {
+                k68_mount_t *nm = &g_mounts[g_mount_count - 1];
+                const char *fsn = (nm->mnt && nm->mnt->drv) ? nm->mnt->drv->name : "FS";
+                kcon_printf("[VFS] Auto-mounted %s: (%s, %s, %s) on %s\n",
+                            nm->dev_name, vfs_dev_type_name(dk->dev_type), fsn,
+                            nm->write_locked ? "RO" : "RW", dk->name);
+                changes++;
+            }
+        }
+    }
+
+    if (changes > 0 && kcon_gui_active()) {
+        extern void wb_desktop_refresh_volumes(void);
+        wb_desktop_refresh_volumes();
+    }
+    return changes;
+}
+
+int vfs_flush_volume(const char *dev_or_path) {
+    if (!dev_or_path || !dev_or_path[0]) return -22;
+    char clean[64];
+    k68_strncpy(clean, dev_or_path, sizeof(clean) - 1);
+    clean[sizeof(clean) - 1] = '\0';
+    size_t l = k68_strlen(clean);
+    if (l > 0 && clean[l - 1] == ':') clean[l - 1] = '\0';
+    if (k68_stricmp(clean, "RAM") == 0) return 0;
+    for (int i = 0; i < g_mount_count; i++) {
+        k68_mount_t *m = &g_mounts[i];
+        if (k68_stricmp(m->dev_name, clean) == 0 ||
+            k68_stricmp(m->mount_path, dev_or_path) == 0 ||
+            (m->mnt && k68_stricmp(m->mnt->label, clean) == 0) ||
+            (m->disk_name[0] && k68_stricmp(m->disk_name, clean) == 0)) {
+            if (m->is_virtual || m->write_locked) return 0;
+            k68_disk_t *dk = k68_blk_find(m->disk_name);
+            return dk ? k68_blk_flush(dk) : 0;
+        }
+    }
+    return -2;
+}
+
+int vfs_eject(const char *dev_or_path, char *msg_out, size_t msg_cap) {
+    if (!dev_or_path || !dev_or_path[0]) {
+        if (msg_out && msg_cap) k68_snprintf(msg_out, msg_cap, "No drive specified.");
+        return -22;
+    }
+    char clean[64];
+    k68_strncpy(clean, dev_or_path, sizeof(clean) - 1);
+    clean[sizeof(clean) - 1] = '\0';
+    size_t l = k68_strlen(clean);
+    if (l > 0 && clean[l - 1] == ':') clean[l - 1] = '\0';
+    if (k68_stricmp(clean, "SYS") == 0 || k68_stricmp(clean, "RAM") == 0) {
+        if (msg_out && msg_cap) k68_snprintf(msg_out, msg_cap, "Cannot eject protected system volume %s:.", clean);
+        return -16;
+    }
+    int hit = -1;
+    for (int i = 0; i < g_mount_count; i++) {
+        k68_mount_t *m = &g_mounts[i];
+        if (k68_stricmp(m->dev_name, clean) == 0 ||
+            k68_stricmp(m->mount_path, dev_or_path) == 0 ||
+            (m->mnt && k68_stricmp(m->mnt->label, clean) == 0)) {
+            hit = i; break;
+        }
+    }
+    if (hit < 0) {
+        for (int i = 0; i < g_mount_count; i++) {
+            k68_mount_t *m = &g_mounts[i];
+            if (m->disk_name[0] && k68_stricmp(m->disk_name, clean) == 0) {
+                hit = i; break;
+            }
+        }
+    }
+    if (hit < 0) {
+        if (msg_out && msg_cap) k68_snprintf(msg_out, msg_cap, "Volume '%s' not found.", clean);
+        return -2;
+    }
+    k68_mount_t *hm = &g_mounts[hit];
+    if (hm->is_sys) {
+        if (msg_out && msg_cap) k68_snprintf(msg_out, msg_cap, "Cannot eject system volume %s:.", hm->dev_name);
+        return -16;
+    }
+    if (hm->is_virtual) {
+        char dcopy[16]; k68_strncpy(dcopy, hm->dev_name, sizeof(dcopy) - 1); dcopy[sizeof(dcopy) - 1] = '\0';
+        int rc = vfs_unmount(dcopy);
+        if (msg_out && msg_cap) {
+            if (rc == 0) k68_snprintf(msg_out, msg_cap, "Unmounted virtual image %s:.", dcopy);
+            else k68_snprintf(msg_out, msg_cap, "Failed to unmount %s:.", dcopy);
+        }
+        return rc;
+    }
+
+    char target_disk[24];
+    char target_dev[16];
+    char target_lbl[36];
+    k68_strncpy(target_disk, hm->disk_name, sizeof(target_disk) - 1); target_disk[sizeof(target_disk) - 1] = '\0';
+    k68_strncpy(target_dev, hm->dev_name, sizeof(target_dev) - 1); target_dev[sizeof(target_dev) - 1] = '\0';
+    k68_strncpy(target_lbl, (hm->mnt && hm->mnt->label[0]) ? hm->mnt->label : hm->dev_name, sizeof(target_lbl) - 1);
+    target_lbl[sizeof(target_lbl) - 1] = '\0';
+
+    /* Refuse to eject any partition sharing the boot SYS: physical disk */
+    for (int i = 0; i < g_mount_count; i++) {
+        if (g_mounts[i].is_sys && k68_stricmp(g_mounts[i].disk_name, target_disk) == 0) {
+            if (msg_out && msg_cap) k68_snprintf(msg_out, msg_cap, "Cannot eject boot disk volume %s:.", target_dev);
+            return -16;
+        }
+    }
+
+    /* 1. Flush cache before unmount */
+    k68_disk_t *dk = k68_blk_find(target_disk);
+    if (dk && !dk->read_only) {
+        (void)k68_blk_flush(dk);
+    }
+
+    /* 2. Unmount all volumes on this physical drive */
+    for (int i = g_mount_count - 1; i >= 0; i--) {
+        if (!g_mounts[i].is_sys && !g_mounts[i].is_virtual &&
+            k68_stricmp(g_mounts[i].disk_name, target_disk) == 0) {
+            vfs_remove_mount_slot(i);
+        }
+    }
+
+    /* 3. Purge host cache + send SCSI ALLOW MEDIUM REMOVAL + START STOP UNIT (LoEj=1) */
+    if (dk) {
+        (void)k68_blk_eject(dk);
+    }
+    g_last_blk_gen = pv_r32(KPV_BLK_BASE + 0x30);
+
+    if (kcon_gui_active()) {
+        extern void wb_desktop_refresh_volumes(void);
+        wb_desktop_refresh_volumes();
+    }
+    if (msg_out && msg_cap) {
+        k68_snprintf(msg_out, msg_cap, "Safe to remove %s: (%s) - cache flushed & ejected.",
+                     target_dev, target_lbl);
+    }
+    kcon_printf("[VFS] Safe eject complete: %s: (%s on %s)\n", target_dev, target_lbl, target_disk);
+    return 0;
 }
 
 int vfs_mount_count(void) { return g_mount_count; }

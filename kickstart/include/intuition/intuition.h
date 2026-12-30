@@ -672,6 +672,7 @@ void intuition_process_tick(void);
 void intuition_register_iconified_appicon(void (*cb)(struct Window *win), void (*rm)(struct Window *win));
 void intuition_set_menu_active_query(void (*on_desktop_click)(LONG mx, LONG my, UWORD btn, BOOL dbl, UWORD qual));
 void intuition_set_desktop_drag(void (*on_move)(LONG mx, LONG my), void (*on_up)(LONG mx, LONG my));
+void intuition_set_desktop_rmb_cb(BOOL (*on_desktop_rmb)(LONG mx, LONG my, UWORD qual));
 void intuition_set_screen_bar_info(const char *right_text);
 void intuition_set_default_menu(struct Menu *menu, void (*on_pick)(UWORD code));
 BOOL intuition_menu_is_open(void);

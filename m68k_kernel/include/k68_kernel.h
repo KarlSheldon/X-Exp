@@ -355,32 +355,46 @@ uint32_t exec_shared_total(void);
 uint32_t exec_shared_free(void);
 
 /* Block Device Layer (backed by PV_BLK: NVMe, AHCI, USB MSC) */
-#define K68_MAX_BLKDEVS 16
+#define K68_MAX_BLKDEVS   16
+#define K68_DEV_DISK      0U
+#define K68_DEV_USB_STICK 1U
+#define K68_DEV_SD        2U
+#define K68_DEV_USB_HDD   3U
+#define K68_DEV_OPTICAL   4U
+
 typedef struct {
     char     name[24];
     char     model[40];
     uint64_t total_sectors;
     uint32_t sector_size;
     int      pv_index;
+    bool     read_only;
+    bool     removable;
+    bool     present;
+    uint8_t  dev_type;
     fs_bdev_t bdev;
 } k68_disk_t;
 void k68_blk_init(void);
 int  k68_blk_count(void);
 k68_disk_t *k68_blk_get(int idx);
 k68_disk_t *k68_blk_find(const char *name);
+int  k68_blk_flush(k68_disk_t *dk);
+int  k68_blk_eject(k68_disk_t *dk);
 
 /* Unified VFS + AmigaDOS Volumes & Assigns */
 #define K68_MAX_MOUNTS 24
 typedef struct {
-    char       dev_name[16];  /* e.g. "DH0", "DF0", "CD0", "ARC0" */
-    char       mount_path[32];/* e.g. "/sys", "/mnt/df0" */
-    char       disk_name[24]; /* e.g. "usb0", "nvme0n1", "image" */
+    char       dev_name[16];  /* e.g. "DH0", "USB0", "SD0", "CD0", "DF0", "ARC0" */
+    char       mount_path[32];/* e.g. "/sys", "/mnt/usb0", "/mnt/cd0" */
+    char       disk_name[24]; /* e.g. "usb0", "nvme0n1", "cd0", "image" */
     uint64_t   part_lba;
     uint64_t   part_secs;
     fs_bdev_t  bdev;
     fs_mount_t *mnt;
     bool       is_sys;
     bool       is_virtual;
+    bool       removable;
+    uint8_t    dev_type;
     char       backing_path[192];
     void      *virt_ctx;
     void     (*virt_cleanup)(void *ctx);
@@ -405,6 +419,10 @@ void     k68_rtc_set_offset(int64_t delta_sec);
 int64_t  k68_rtc_get_offset(void);
 void vfs_init(void);
 void vfs_rescan_and_mount(void);
+int  vfs_poll_hotplug(bool force);
+int  vfs_flush_volume(const char *dev_or_path);
+int  vfs_eject(const char *dev_or_path, char *msg_out, size_t msg_cap);
+const char *vfs_dev_type_name(uint8_t dev_type);
 int  vfs_mount_partition(const char *dev_name, const char *mnt_path, k68_disk_t *dk, uint64_t lba, uint64_t secs);
 k68_mount_t *vfs_alloc_mount_slot(void);
 int  vfs_commit_mount_slot(k68_mount_t *m);

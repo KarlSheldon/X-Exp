@@ -277,22 +277,34 @@ const pci_dev_t *pci_get_dev(int idx);
 
 /* Block Device Registry (NVMe, AHCI, USB MSC) */
 #define UK_BLK_MAX_DEVS 16
+#define UK_BLK_TYPE_DISK      0U
+#define UK_BLK_TYPE_USB_STICK 1U
+#define UK_BLK_TYPE_SD        2U
+#define UK_BLK_TYPE_USB_HDD   3U
+#define UK_BLK_TYPE_OPTICAL   4U
+
 typedef struct uk_blk_dev {
-    char     name[24];          /* e.g. "nvme0n1", "sda", "usb0" */
+    char     name[24];          /* e.g. "nvme0n1", "sda", "usb0", "cd0" */
     char     model[40];
     uint64_t total_sectors;
     uint32_t sector_size;
     bool     read_only;
     bool     removable;
+    bool     present;
+    uint8_t  dev_type;          /* UK_BLK_TYPE_* */
     void    *priv;
     int (*read)(struct uk_blk_dev *dev, uint64_t lba, uint32_t count, void *buf);
     int (*write)(struct uk_blk_dev *dev, uint64_t lba, uint32_t count, const void *buf);
     int (*flush)(struct uk_blk_dev *dev);
+    int (*eject)(struct uk_blk_dev *dev);
 } uk_blk_dev_t;
 int uk_blk_register(uk_blk_dev_t *dev);
 int uk_blk_count(void);
 uk_blk_dev_t *uk_blk_get(int idx);
 uk_blk_dev_t *uk_blk_find(const char *name);
+uint32_t uk_blk_generation(void);
+void uk_blk_notify_change(void);
+void xhci_poll_hotplug(void);
 
 /* HID Events (Keyboard, Mouse, Gamepad) */
 #define UK_HID_KEY_DOWN   1

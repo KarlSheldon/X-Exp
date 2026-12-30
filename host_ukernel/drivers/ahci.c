@@ -230,6 +230,22 @@ static int ahci_atapi_write(uk_blk_dev_t *d, uint64_t l, uint32_t c, const void 
     return -1; /* optical media is read-only */
 }
 
+static int ahci_atapi_eject(uk_blk_dev_t *dev) {
+    ahci_disk_t *dk = (ahci_disk_t *)dev->priv;
+    uint8_t cdb[12];
+    kmemset(cdb, 0, sizeof(cdb));
+    cdb[0] = 0x1E; /* PREVENT ALLOW MEDIUM REMOVAL (allow) */
+    (void)ahci_issue_atapi(dk, cdb, 0);
+    kmemset(cdb, 0, sizeof(cdb));
+    cdb[0] = 0x1B; /* START STOP UNIT (LoEj=1, Start=0) */
+    cdb[4] = 0x02;
+    (void)ahci_issue_atapi(dk, cdb, 0);
+    dev->present = false;
+    uk_blk_notify_change();
+    kprintf("[AHCI] Safely ejected optical drive %s\n", dev->name);
+    return 0;
+}
+
 static void ahci_extract_model(const uint16_t *id, char model[40]) {
     for (int w = 0; w < 19; w++) {
         model[w * 2]     = (char)(id[27 + w] >> 8);
@@ -347,10 +363,13 @@ static void ahci_probe_ctrl(const pci_dev_t *d) {
             dk->blk.sector_size   = 512;
             dk->blk.read_only     = true;
             dk->blk.removable     = true;
+            dk->blk.present       = true;
+            dk->blk.dev_type      = UK_BLK_TYPE_OPTICAL;
             dk->blk.priv          = dk;
             dk->blk.read          = ahci_atapi_read;
             dk->blk.write         = ahci_atapi_write;
             dk->blk.flush         = ahci_flush;
+            dk->blk.eject         = ahci_atapi_eject;
             g_ahci_count++;
             uk_blk_register(&dk->blk);
             continue;
@@ -368,6 +387,8 @@ static void ahci_probe_ctrl(const pci_dev_t *d) {
         kstrncpy(dk->blk.model, model[0] ? model : "SATA Disk", sizeof(dk->blk.model));
         dk->blk.total_sectors = lba48;
         dk->blk.sector_size   = 512;
+        dk->blk.present       = true;
+        dk->blk.dev_type      = UK_BLK_TYPE_DISK;
         dk->blk.priv          = dk;
         dk->blk.read          = ahci_read;
         dk->blk.write         = ahci_write;

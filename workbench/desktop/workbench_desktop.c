@@ -1074,8 +1074,58 @@ static void populate_desktop_icons(void) {
     }
 }
 
+static void drawer_on_close(struct Window *w);
+
+static k68_mount_t *find_mount_for_path(const char *path) {
+    if (!path || !path[0]) return NULL;
+    char dev[24];
+    int n = 0;
+    while (path[n] && path[n] != ':' && n < (int)sizeof(dev) - 1) {
+        dev[n] = path[n];
+        n++;
+    }
+    dev[n] = '\0';
+    if (!dev[0]) return NULL;
+    for (int i = 0; i < vfs_mount_count(); i++) {
+        k68_mount_t *mt = vfs_get_mount(i);
+        if (!mt || !mt->mnt) continue;
+        if (wb_stricmp(mt->dev_name, dev) == 0) return mt;
+        if (mt->mnt->label[0] && wb_stricmp(mt->mnt->label, dev) == 0) return mt;
+    }
+    return NULL;
+}
+
+static BOOL desk_path_is_protected_vol(const char *path) {
+    if (!path || !path[0]) return TRUE;
+    if (wb_strnicmp(path, "SYS:", 4) == 0 || wb_strnicmp(path, "RAM:", 4) == 0) return TRUE;
+    k68_mount_t *mt = find_mount_for_path(path);
+    if (!mt) return TRUE;
+    if (mt->is_sys) return TRUE;
+    return FALSE;
+}
+
+static BOOL vol_prefix_mounted(const char *path) {
+    if (!path || !path[0]) return TRUE;
+    if (wb_strnicmp(path, "SYS:", 4) == 0 || wb_strnicmp(path, "RAM:", 4) == 0 ||
+        wb_strnicmp(path, "ENV:", 4) == 0 || wb_strnicmp(path, "ENVARC:", 7) == 0 ||
+        wb_strnicmp(path, "T:", 2) == 0 || wb_strnicmp(path, "C:", 2) == 0 ||
+        wb_strnicmp(path, "S:", 2) == 0 || wb_strnicmp(path, "LIBS:", 5) == 0 ||
+        wb_strnicmp(path, "DEVS:", 5) == 0 || wb_strnicmp(path, "FONTS:", 6) == 0 ||
+        wb_strnicmp(path, "L:", 2) == 0 || wb_strnicmp(path, "REXX:", 5) == 0 ||
+        wb_strnicmp(path, "GDRIVE:", 7) == 0 || wb_strnicmp(path, "GD0:", 4) == 0 ||
+        wb_strnicmp(path, "GoogleDrive:", 12) == 0) return TRUE;
+    if (!wb_strchr(path, ':')) return TRUE;
+    return find_mount_for_path(path) != NULL;
+}
+
 void wb_desktop_refresh_volumes(void) {
     if (!g_wb_running) return;
+    for (int i = 0; i < MAX_DRAWERS; i++) {
+        drawer_win_t *dw = g_drawers[i];
+        if (dw && dw->win && !vol_prefix_mounted(dw->path)) {
+            drawer_on_close(dw->win);
+        }
+    }
     populate_desktop_icons();
     wb_desktop_redraw_all();
 }
@@ -1991,6 +2041,227 @@ static void desktop_drag_move(LONG mx, LONG my) {
 }
 static void desktop_drag_up(LONG mx, LONG my) { (void)mx; (void)my; g_drag_desk_idx = -1; }
 
+/* ==================== Drive Right-Click Context Menu & Safe Eject ==================== */
+void wb_desktop_eject_drive(const char *path) {
+    if (!path || !path[0]) return;
+    char msg[160];
+    msg[0] = '\0';
+    int rc = vfs_eject(path, msg, sizeof(msg));
+    if (rc == 0) {
+        wb_desktop_set_status(msg[0] ? msg : "Drive safely ejected.");
+        wb_desktop_refresh_volumes();
+    } else {
+        const char *err = msg[0] ? msg : "Cannot eject drive.";
+        wb_desktop_set_status(err);
+        struct EasyStruct es = { sizeof(es), 0, "Eject Drive", (STRPTR)err, "OK" };
+        EasyRequestArgs(NULL, &es, NULL, NULL);
+    }
+}
+
+typedef struct drive_ctx_st {
+    struct Window *win;
+    char path[128];
+    char label[48];
+    char info[64];
+    BOOL can_flush;
+    BOOL can_eject;
+    int  hover;
+    int  action; /* 0=none, 1=open, 2=info, 3=flush, 4=eject */
+} drive_ctx_st;
+
+static drive_ctx_st g_drive_ctx;
+
+#define DCTX_W      216
+#define DCTX_HDR_H  20
+#define DCTX_ROW_H  20
+#define DCTX_ROWS   4
+#define DCTX_H      (DCTX_HDR_H + 4 + DCTX_ROWS * DCTX_ROW_H + 6)
+
+static void drive_ctx_close(void) {
+    if (g_drive_ctx.win) {
+        struct Window *w = g_drive_ctx.win;
+        g_drive_ctx.win = NULL;
+        w->OnRedraw = NULL;
+        w->OnEvent = NULL;
+        w->OnClose = NULL;
+        CloseWindow(w);
+    }
+}
+
+static void drive_ctx_redraw(struct Window *w, struct RastPort *rp) {
+    (void)w;
+    ULONG bg = gfx_pen_to_argb(rp, 0);
+    ULONG fg = gfx_pen_to_argb(rp, 1);
+    ULONG acc = gfx_pen_to_argb(rp, 3);
+    ULONG shine = 0, shadow = 0;
+    intuition_theme_bevel_colors(bg, &shine, &shadow);
+    ULONG hdr_bg = gfx_argb_shade(bg, gfx_argb_luma(bg) < 110 ? 18 : -16);
+    ULONG dim_fg = gfx_argb_shade(fg, gfx_argb_luma(bg) < 110 ? -70 : 110);
+    ULONG hi_fg  = (gfx_argb_luma(acc) < 140) ? 0xFFFFFFFFU : 0xFF000000U;
+
+    gfx_fill_rect_argb(rp, 0, 0, DCTX_W, DCTX_H, bg);
+    gfx_draw_bevel(rp, 0, 0, DCTX_W, DCTX_H, FALSE, shine, shadow);
+    gfx_fill_rect_argb(rp, 2, 2, DCTX_W - 4, DCTX_HDR_H, hdr_bg);
+    gfx_fill_rect_argb(rp, 2, DCTX_HDR_H + 2, DCTX_W - 4, 1, shadow);
+
+    struct TextFont *old = rp->Font;
+    if (g_scr_tf) SetFont(rp, g_scr_tf);
+    LONG base = rp->TxBaseline ? rp->TxBaseline : 10;
+    SetDrMd(rp, JAM1);
+
+    char hdr[64];
+    wb_snprintf(hdr, sizeof(hdr), "%s", g_drive_ctx.info[0] ? g_drive_ctx.info : g_drive_ctx.label);
+    gfx_draw_text_argb(rp, 8, 2 + (DCTX_HDR_H - (rp->TxHeight ? rp->TxHeight : 12)) / 2 + base, hdr, -1, fg, 0, FALSE);
+
+    const char *items[DCTX_ROWS];
+    BOOL enabled[DCTX_ROWS];
+    items[0] = "Open";
+    enabled[0] = TRUE;
+    items[1] = "Information...";
+    enabled[1] = TRUE;
+    items[2] = g_drive_ctx.can_flush ? "Flush Cache" : "Flush Cache (Read-Only)";
+    enabled[2] = g_drive_ctx.can_flush;
+    items[3] = g_drive_ctx.can_eject ? "Eject (Flush & Safe Remove)" : "Eject (Protected)";
+    enabled[3] = g_drive_ctx.can_eject;
+
+    for (int i = 0; i < DCTX_ROWS; i++) {
+        LONG ry = DCTX_HDR_H + 4 + i * DCTX_ROW_H;
+        BOOL hi = (g_drive_ctx.hover == i && enabled[i]);
+        if (hi) gfx_fill_rect_argb(rp, 3, ry, DCTX_W - 6, DCTX_ROW_H, acc);
+        LONG ty = ry + (DCTX_ROW_H - (rp->TxHeight ? rp->TxHeight : 12)) / 2 + base;
+        ULONG col = hi ? hi_fg : (!enabled[i] ? dim_fg : (i == 3 ? acc : fg));
+        gfx_draw_text_argb(rp, 10, ty, items[i], -1, col, 0, FALSE);
+        if (i == 1) {
+            gfx_fill_rect_argb(rp, 6, ry + DCTX_ROW_H - 1, DCTX_W - 12, 1, shadow);
+        }
+    }
+    SetFont(rp, old);
+}
+
+static void drive_ctx_ev(struct Window *w, struct IntuiMessage *m) {
+    (void)w;
+    if (m->Class == IDCMP_INACTIVEWINDOW || m->Class == IDCMP_CLOSEWINDOW) {
+        drive_ctx_close();
+        intuition_redraw_all();
+        return;
+    }
+    if (m->Class == IDCMP_RAWKEY && m->Code == 0x45) { /* Escape */
+        drive_ctx_close();
+        intuition_redraw_all();
+        return;
+    }
+    if (m->Class == IDCMP_MOUSEMOVE) {
+        LONG ly = m->MouseY;
+        int nh = -1;
+        if (ly >= DCTX_HDR_H + 4 && ly < DCTX_HDR_H + 4 + DCTX_ROWS * DCTX_ROW_H) {
+            nh = (int)((ly - (DCTX_HDR_H + 4)) / DCTX_ROW_H);
+        }
+        if (nh != g_drive_ctx.hover) {
+            g_drive_ctx.hover = nh;
+            intuition_redraw_all();
+        }
+        return;
+    }
+    if (m->Class == IDCMP_MOUSEBUTTONS && m->Code == SELECTDOWN) {
+        LONG lx = m->MouseX, ly = m->MouseY;
+        if (lx < 0 || lx >= DCTX_W || ly < 0 || ly >= DCTX_H) {
+            drive_ctx_close();
+            intuition_redraw_all();
+            return;
+        }
+        int pick = -1;
+        if (ly >= DCTX_HDR_H + 4 && ly < DCTX_HDR_H + 4 + DCTX_ROWS * DCTX_ROW_H) {
+            pick = (int)((ly - (DCTX_HDR_H + 4)) / DCTX_ROW_H);
+        }
+        char target[128];
+        wb_strncpy(target, g_drive_ctx.path, sizeof(target) - 1);
+        target[sizeof(target) - 1] = '\0';
+        BOOL can_flush = g_drive_ctx.can_flush;
+        BOOL can_eject = g_drive_ctx.can_eject;
+        drive_ctx_close();
+        intuition_redraw_all();
+        if (pick == 0) {
+            wb_desktop_open_drawer(target);
+        } else if (pick == 1) {
+            open_icon_info_dialog(target);
+        } else if (pick == 2 && can_flush) {
+            int frc = vfs_flush_volume(target);
+            char sm[96];
+            wb_snprintf(sm, sizeof(sm), frc == 0 ? "Flushed cache for %s." : "Flush failed for %s.", target);
+            wb_desktop_set_status(sm);
+        } else if (pick == 3 && can_eject) {
+            wb_desktop_eject_drive(target);
+        }
+    }
+}
+
+static BOOL desktop_rmb(LONG mx, LONG my, UWORD qual) {
+    (void)qual;
+    drive_ctx_close();
+    int hit = -1;
+    for (int i = 0; i < g_desk_cnt; i++) {
+        desk_icon_t *di = &g_desk_icons[i];
+        if (di->wb_type != WBDISK) continue;
+        int iw = (di->dob && di->dob->do_ImgW) ? di->dob->do_ImgW : 40;
+        int ih = (di->dob && di->dob->do_ImgH) ? di->dob->do_ImgH : 36;
+        if (mx >= di->x - 8 && mx < di->x + iw + 12 && my >= di->y - 4 && my < di->y + ih + 22) {
+            hit = i;
+            break;
+        }
+    }
+    if (hit < 0) return FALSE;
+    for (int i = 0; i < g_desk_cnt; i++) g_desk_icons[i].selected = (i == hit);
+
+    desk_icon_t *di = &g_desk_icons[hit];
+    wb_memset(&g_drive_ctx, 0, sizeof(g_drive_ctx));
+    wb_strncpy(g_drive_ctx.path, di->path, sizeof(g_drive_ctx.path) - 1);
+    wb_strncpy(g_drive_ctx.label, di->label, sizeof(g_drive_ctx.label) - 1);
+    g_drive_ctx.hover = -1;
+
+    k68_mount_t *mt = find_mount_for_path(di->path);
+    if (mt && mt->mnt) {
+        const char *tn = vfs_dev_type_name(mt->dev_type);
+        const char *fsn = (mt->mnt->drv && mt->mnt->drv->name) ? mt->mnt->drv->name : "FS";
+        BOOL ro = mt->write_locked || (mt->mnt->drv && mt->mnt->drv->read_only) || (mt->dev_type == K68_DEV_OPTICAL);
+        g_drive_ctx.can_flush = !ro;
+        g_drive_ctx.can_eject = !desk_path_is_protected_vol(di->path);
+        wb_snprintf(g_drive_ctx.info, sizeof(g_drive_ctx.info), "%s  %s %s (%s)",
+                    di->path, tn, fsn, ro ? "RO" : "RW");
+    } else {
+        g_drive_ctx.can_flush = FALSE;
+        g_drive_ctx.can_eject = FALSE;
+        wb_snprintf(g_drive_ctx.info, sizeof(g_drive_ctx.info), "%s  (System)", di->path);
+    }
+
+    WORD sw = g_wb_scr ? g_wb_scr->Width : 1024;
+    WORD sh = g_wb_scr ? g_wb_scr->Height : 768;
+    LONG px = mx + 2, py = my + 2;
+    if (px + DCTX_W > sw - 4) px = sw - DCTX_W - 4;
+    if (py + DCTX_H > sh - 4) py = sh - DCTX_H - 4;
+    if (px < 2) px = 2;
+    if (py < (g_wb_scr ? g_wb_scr->BarHeight + 2 : 22)) py = (g_wb_scr ? g_wb_scr->BarHeight + 2 : 22);
+
+    struct TagItem wt[] = {
+        { WA_Left, (ULONG)px }, { WA_Top, (ULONG)py },
+        { WA_Width, DCTX_W }, { WA_Height, DCTX_H },
+        { WA_Borderless, TRUE },
+        { WA_Flags, WFLG_BORDERLESS | WFLG_RMBTRAP | WFLG_ACTIVATE },
+        { WA_IDCMP, IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_RAWKEY | IDCMP_INACTIVEWINDOW },
+        { TAG_DONE, 0 }
+    };
+    g_drive_ctx.win = OpenWindowTagList(NULL, wt);
+    if (!g_drive_ctx.win) return FALSE;
+    g_drive_ctx.win->OnRedraw = drive_ctx_redraw;
+    g_drive_ctx.win->OnEvent = drive_ctx_ev;
+    g_drive_ctx.win->OnClose = NULL;
+    {
+        extern void intuition_clear_tooltip(void);
+        intuition_clear_tooltip();
+    }
+    intuition_redraw_all();
+    return TRUE;
+}
+
 static int            g_hover_tip_kind = 0; /* 0=none, 1=desk, 2=appicon, 3=drawer */
 static int            g_hover_tip_idx  = -1;
 static struct Window *g_hover_tip_win  = NULL;
@@ -2056,8 +2327,28 @@ BOOL wb_desktop_hover_tooltip(LONG mx, LONG my) {
                 desk_icon_t *di = &g_desk_icons[i];
                 if (mx >= di->x - 8 && mx < di->x + 52 && my >= di->y && my < di->y + 54) {
                     nkind = 1; nidx = i;
-                    if (di->path[0]) wb_snprintf(tip, sizeof(tip), "%s - %s", di->label, di->path);
-                    else wb_snprintf(tip, sizeof(tip), "%s", di->label);
+                    if (di->wb_type == WBDISK) {
+                        k68_mount_t *mt = find_mount_for_path(di->path);
+                        if (mt && mt->mnt) {
+                            const char *tn = vfs_dev_type_name(mt->dev_type);
+                            const char *fsn = (mt->mnt->drv && mt->mnt->drv->name) ? mt->mnt->drv->name : "FS";
+                            BOOL ro = mt->write_locked || (mt->mnt->drv && mt->mnt->drv->read_only) || (mt->dev_type == K68_DEV_OPTICAL);
+                            BOOL prot = desk_path_is_protected_vol(di->path);
+                            if (prot) {
+                                wb_snprintf(tip, sizeof(tip), "%s (%s %s %s)", di->path, tn, fsn, ro ? "RO" : "RW");
+                            } else {
+                                wb_snprintf(tip, sizeof(tip), "%s (%s %s %s) - Right-click to Eject", di->path, tn, fsn, ro ? "RO" : "RW");
+                            }
+                        } else if (wb_strnicmp(di->path, "RAM:", 4) == 0) {
+                            wb_snprintf(tip, sizeof(tip), "RAM: (RAM Disk RW)");
+                        } else {
+                            wb_snprintf(tip, sizeof(tip), "%s - %s", di->label, di->path);
+                        }
+                    } else if (di->path[0]) {
+                        wb_snprintf(tip, sizeof(tip), "%s - %s", di->label, di->path);
+                    } else {
+                        wb_snprintf(tip, sizeof(tip), "%s", di->label);
+                    }
                     break;
                 }
             }
@@ -2264,6 +2555,7 @@ static void wb_menu_populate_defaults(void) {
     wbm_add_ent(0, "Snapshot", 'S', WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "icon_snap");
     wbm_add_ent(0, "Leave Out", 'L', WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "icon_leaveout");
     wbm_add_ent(0, "Put Away", 'P', WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "icon_putaway");
+    wbm_add_ent(0, "Eject", 'J', WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "icon_eject");
     wbm_add_ent(0, "---", 0, WBM_KIND_SEP, 0, WBM_ACT_NONE, "");
     wbm_add_ent(0, "Empty Trash", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "empty_trash");
 
@@ -3020,6 +3312,8 @@ static void wbm_exec_builtin(const char *t, struct Window *aw, drawer_win_t *dw)
                 }
                 populate_desktop_icons(); intuition_redraw_all();
                 wb_desktop_set_status("Icon put away from AmI x64 v0.7.");
+            } else if (wb_strcmp(t, "icon_eject") == 0) {
+                wb_desktop_eject_drive(sel_path);
             }
         }
         return;
@@ -3740,6 +4034,7 @@ int wb_desktop_run(void) {
     intuition_set_desktop_redraw(desktop_redraw);
     intuition_set_menu_active_query(desktop_click);
     intuition_set_desktop_drag(desktop_drag_move, desktop_drag_up);
+    intuition_set_desktop_rmb_cb(desktop_rmb);
     intuition_register_iconified_appicon(on_win_iconified, on_win_uniconified);
 
     wb_commodities_register_defaults();
@@ -3796,6 +4091,14 @@ int wb_desktop_run(void) {
             }
         }
         update_bar_info();
+        {
+            static ULONG s_last_hp_ms = 0;
+            ULONG now_hp = wb_millis();
+            if ((ULONG)(now_hp - s_last_hp_ms) >= 500U) {
+                s_last_hp_ms = now_hp;
+                (void)vfs_poll_hotplug(false);
+            }
+        }
         intuition_process_tick();
 #ifdef PFS3_FREESTANDING
         {
@@ -3815,6 +4118,8 @@ int wb_desktop_run(void) {
     }
 
     /* Clean exit back to fullscreen AmigaDOS CLI */
+    drive_ctx_close();
+    intuition_set_desktop_rmb_cb(NULL);
     kcon_set_gui_sink(NULL, NULL, NULL);
     for (int i = 0; i < MAX_DRAWERS; i++) if (g_drawers[i]) drawer_on_close(g_drawers[i]->win);
     if (g_shell_win) { CloseWindow(g_shell_win); g_shell_win = NULL; }
