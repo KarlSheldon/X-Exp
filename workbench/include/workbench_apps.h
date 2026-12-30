@@ -29,7 +29,12 @@ void wb_app_more(const char *path);
 void wb_app_say(const char *text);
 void wb_app_amigaguide(const char *path);
 void wb_app_format(void);
+#define HDTB_TAB_PARTITION 0
+#define HDTB_TAB_INSTALL   1
+#define HDTB_TAB_UPGRADE   2
 void wb_app_hdtoolbox(void);
+void wb_app_hdtoolbox_tab(int initial_tab);
+int  cmd_hdtoolbox(const char *args);
 void wb_app_fixfonts(void);
 void wb_app_intellifont(void);
 void wb_app_diskcopy(void);

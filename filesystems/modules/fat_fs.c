@@ -204,7 +204,8 @@ static int fat_mount(fs_bdev_t *bd, fs_mount_t **out) {
     p->root_dir_secs = ((p->root_entries * 32U) + (p->bps - 1U)) / p->bps;
     p->data_lba = p->root_dir_lba + p->root_dir_secs;
     p->total_clusters = (p->total_secs - p->data_lba) / p->spc;
-    if (p->total_clusters < 4085) { p->bits = 12; m->fs_type = FS_TYPE_FAT12; }
+    if (p->root_entries == 0 && fsz16 == 0 && p->fat_secs != 0) { p->bits = 32; m->fs_type = FS_TYPE_FAT32; }
+    else if (p->total_clusters < 4085) { p->bits = 12; m->fs_type = FS_TYPE_FAT12; }
     else if (p->total_clusters < 65525) { p->bits = 16; m->fs_type = FS_TYPE_FAT16; }
     else { p->bits = 32; m->fs_type = FS_TYPE_FAT32; }
     if (p->bits == 32) {
@@ -391,33 +392,121 @@ static int fat_split_parent(fs_mount_t *m, const char *path, uint32_t *out_cl, c
     return l > 0 ? 0 : -1;
 }
 
+static uint8_t fat_lfn_checksum(const uint8_t alias[11]) {
+    uint8_t sum = 0;
+    for (int i = 0; i < 11; i++) {
+        sum = (uint8_t)(((sum & 1U) ? 0x80U : 0U) + (sum >> 1) + alias[i]);
+    }
+    return sum;
+}
+
+static int fat_needs_lfn(const char *name) {
+    if (!name || !name[0]) return 0;
+    int base_len = 0, ext_len = 0, seen_dot = 0;
+    for (const char *s = name; *s; s++) {
+        char c = *s;
+        if (c == '.') {
+            if (seen_dot) return 1;
+            seen_dot = 1;
+            continue;
+        }
+        if ((c >= 'a' && c <= 'z') || c == ' ' || c == '+' || c == ',' || c == ';' || c == '=' || c == '[' || c == ']') {
+            return 1;
+        }
+        if (!seen_dot) {
+            base_len++;
+            if (base_len > 8) return 1;
+        } else {
+            ext_len++;
+            if (ext_len > 3) return 1;
+        }
+    }
+    if (base_len == 0) return 1;
+    return 0;
+}
+
+static void fat_build_lfn_entry(uint8_t *e, const char *name, size_t nlen, int ord, int is_last, uint8_t cksum) {
+    f_z(e, 32);
+    e[0] = (uint8_t)(ord | (is_last ? 0x40 : 0));
+    e[11] = 0x0F;
+    e[12] = 0x00;
+    e[13] = cksum;
+    e[26] = 0x00; e[27] = 0x00;
+    const int offs[13] = {1,3,5,7,9,14,16,18,20,22,24,28,30};
+    size_t base = (size_t)(ord - 1) * 13U;
+    for (int i = 0; i < 13; i++) {
+        size_t pos = base + (size_t)i;
+        uint16_t u;
+        if (pos < nlen) u = (uint16_t)(uint8_t)name[pos];
+        else if (pos == nlen) u = 0x0000;
+        else u = 0xFFFF;
+        fs_wr16le(e + offs[i], u);
+    }
+}
+
 static int fat_add_dirent(fs_mount_t *m, uint32_t dir_cl, const char *name, uint8_t attr, uint32_t first_cl, uint32_t sz, fat_found_t *out) {
     fat_priv_t *p = (fat_priv_t *)m->priv;
     int is_fixed_root = (dir_cl == 0 && p->bits != 32);
     uint32_t cur_cl = (dir_cl == 0) ? p->root_cluster : dir_cl;
     uint32_t sec_idx = 0;
     uint8_t sec[512];
+
+    size_t nlen = f_slen(name);
+    if (nlen > 127) nlen = 127;
+    int need_lfn = fat_needs_lfn(name);
+    int n_lfn = need_lfn ? (int)((nlen + 12U) / 13U) : 0;
+    if (n_lfn > 10) n_lfn = 10;
+    int slots_needed = n_lfn + 1;
+
+    uint32_t slot_lba[12];
+    uint32_t slot_off[12];
+    int run = 0;
+
+    uint8_t alias[11];
+    fat_encode_83(name, alias);
+    uint8_t cksum = fat_lfn_checksum(alias);
+
     for (;;) {
         uint32_t lba = is_fixed_root ? (p->root_dir_lba + sec_idx) : (fat_cl_lba(p, cur_cl) + sec_idx);
         if (is_fixed_root && sec_idx >= p->root_dir_secs) return -1;
         if (fs_bdev_read(m->bdev, lba, 1, sec) != 0) return -1;
         for (uint32_t off = 0; off < 512; off += 32) {
             if (sec[off] == 0x00 || sec[off] == 0xE5) {
-                uint8_t *e = sec + off;
-                f_z(e, 32);
-                fat_encode_83(name, e);
-                e[11] = attr;
-                fs_wr16le(e + 20, (uint16_t)(first_cl >> 16));
-                fs_wr16le(e + 26, (uint16_t)(first_cl & 0xFFFF));
-                fs_wr32le(e + 28, sz);
-                fs_bdev_write(m->bdev, lba, 1, sec);
-                if (out) {
-                    f_z(out, sizeof(*out));
-                    f_c(out->name, name, 127);
-                    out->attr = attr; out->first_cl = first_cl; out->size = sz;
-                    out->ent_lba = lba; out->ent_off = off;
+                slot_lba[run] = lba;
+                slot_off[run] = off;
+                run++;
+                if (run == slots_needed) {
+                    /* Write LFN entries in reverse order (last chunk first) */
+                    for (int li = 0; li < n_lfn; li++) {
+                        int ord = n_lfn - li;
+                        uint8_t lbuf[512];
+                        if (fs_bdev_read(m->bdev, slot_lba[li], 1, lbuf) != 0) return -1;
+                        fat_build_lfn_entry(lbuf + slot_off[li], name, nlen, ord, (li == 0), cksum);
+                        if (fs_bdev_write(m->bdev, slot_lba[li], 1, lbuf) != 0) return -1;
+                    }
+                    /* Write 8.3 short entry in final slot */
+                    uint32_t e_lba = slot_lba[n_lfn];
+                    uint32_t e_off = slot_off[n_lfn];
+                    if (fs_bdev_read(m->bdev, e_lba, 1, sec) != 0) return -1;
+                    uint8_t *e = sec + e_off;
+                    f_z(e, 32);
+                    f_c(e, alias, 11);
+                    e[11] = attr;
+                    fs_wr16le(e + 20, (uint16_t)(first_cl >> 16));
+                    fs_wr16le(e + 26, (uint16_t)(first_cl & 0xFFFF));
+                    fs_wr32le(e + 28, sz);
+                    if (fs_bdev_write(m->bdev, e_lba, 1, sec) != 0) return -1;
+                    if (out) {
+                        f_z(out, sizeof(*out));
+                        f_c(out->name, name, nlen);
+                        out->name[nlen] = '\0';
+                        out->attr = attr; out->first_cl = first_cl; out->size = sz;
+                        out->ent_lba = e_lba; out->ent_off = e_off;
+                    }
+                    return 0;
                 }
-                return 0;
+            } else {
+                run = 0;
             }
         }
         sec_idx++;
@@ -428,6 +517,11 @@ static int fat_add_dirent(fs_mount_t *m, uint32_t dir_cl, const char *name, uint
                 nx = fat_alloc_cl(m);
                 if (!nx) return -1;
                 fat_set_entry(m, cur_cl, nx);
+                /* Zero newly allocated directory cluster so trailing entries are 0x00 */
+                uint8_t z[512]; f_z(z, 512);
+                for (uint32_t zs = 0; zs < p->spc; zs++) {
+                    fs_bdev_write(m->bdev, fat_cl_lba(p, nx) + zs, 1, z);
+                }
             }
             cur_cl = nx;
         }

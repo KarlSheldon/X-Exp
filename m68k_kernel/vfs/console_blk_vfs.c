@@ -516,7 +516,32 @@ int vfs_mount_partition(const char *dev_name, const char *mnt_path, k68_disk_t *
     return 0;
 }
 
+static bool pfs3_has_startup_seq(k68_disk_t *dk, uint64_t lba, uint64_t secs) {
+    fs_bdev_t t = dk->bdev;
+    t.part_lba = lba;
+    t.total_sectors = secs;
+    fs_mount_t *m = NULL;
+    if (g_pfs3_driver.mount(&t, &m) != 0 || !m) return false;
+    fs_stat_t st;
+    bool ok = (m->drv && m->drv->stat && m->drv->stat(m, "/S/Startup-Sequence", &st) == 0);
+    if (g_pfs3_driver.unmount) g_pfs3_driver.unmount(m);
+    return ok;
+}
+
 void vfs_rescan_and_mount(void) {
+    char prev_sys_disk[24];
+    uint64_t prev_sys_lba = 0;
+    bool had_sys = false;
+    k68_memset(prev_sys_disk, 0, sizeof(prev_sys_disk));
+    for (int i = 0; i < g_mount_count; i++) {
+        if (g_mounts[i].is_sys && g_mounts[i].disk_name[0]) {
+            k68_strncpy(prev_sys_disk, g_mounts[i].disk_name, 23);
+            prev_sys_lba = g_mounts[i].part_lba;
+            had_sys = true;
+            break;
+        }
+    }
+
     /* Unmount old */
     for (int i = 0; i < g_mount_count; i++) {
         if (g_mounts[i].mnt && g_mounts[i].mnt->drv->unmount) {
@@ -527,8 +552,53 @@ void vfs_rescan_and_mount(void) {
         }
     }
     g_mount_count = 0;
+
+    /* Pass 1: find which (disk_idx, part_lba) owns DH0: (/sys) */
+    int sys_d = -1;
+    uint64_t sys_lba = 0, sys_secs = 0;
+    if (had_sys) {
+        for (int d = 0; d < g_disk_count && sys_d < 0; d++) {
+            if (k68_stricmp(g_disks[d].name, prev_sys_disk) != 0) continue;
+            part_table_t pt;
+            if (part_read(&g_disks[d].bdev, &pt) != 0) continue;
+            for (int p = 0; p < pt.count; p++) {
+                if (pt.entries[p].start_lba == prev_sys_lba && pt.entries[p].num_sectors) {
+                    sys_d = d; sys_lba = prev_sys_lba; sys_secs = pt.entries[p].num_sectors;
+                    break;
+                }
+            }
+        }
+    }
+    if (sys_d < 0) {
+        /* Cold boot: prefer first PFS3 partition that contains /S/Startup-Sequence */
+        int fb_d = -1; uint64_t fb_lba = 0, fb_secs = 0;
+        for (int d = 0; d < g_disk_count && sys_d < 0; d++) {
+            k68_disk_t *dk = &g_disks[d];
+            part_table_t pt;
+            if (part_read(&dk->bdev, &pt) != 0 || pt.scheme == PART_SCHEME_NONE) continue;
+            for (int p = 0; p < pt.count; p++) {
+                const part_entry_t *e = &pt.entries[p];
+                if (!e->num_sectors) continue;
+                fs_bdev_t test = dk->bdev;
+                test.part_lba = e->start_lba;
+                test.total_sectors = e->num_sectors;
+                const fs_driver_t *drv = fs_probe_bdev(&test);
+                if (!drv || drv->fs_type != FS_TYPE_PFS3) continue;
+                if (fb_d < 0) { fb_d = d; fb_lba = e->start_lba; fb_secs = e->num_sectors; }
+                if (pfs3_has_startup_seq(dk, e->start_lba, e->num_sectors)) {
+                    sys_d = d; sys_lba = e->start_lba; sys_secs = e->num_sectors;
+                    break;
+                }
+            }
+        }
+        if (sys_d < 0 && fb_d >= 0) { sys_d = fb_d; sys_lba = fb_lba; sys_secs = fb_secs; }
+    }
+
     int dh_idx = 1;
-    bool got_sys = false;
+    if (sys_d >= 0) {
+        vfs_mount_partition("DH0", "/sys", &g_disks[sys_d], sys_lba, sys_secs);
+    }
+
     for (int d = 0; d < g_disk_count; d++) {
         k68_disk_t *dk = &g_disks[d];
         part_table_t pt;
@@ -543,22 +613,16 @@ void vfs_rescan_and_mount(void) {
         for (int p = 0; p < pt.count; p++) {
             const part_entry_t *e = &pt.entries[p];
             if (!e->num_sectors) continue;
+            if (d == sys_d && e->start_lba == sys_lba) continue;
             fs_bdev_t test = dk->bdev;
             test.part_lba = e->start_lba;
             test.total_sectors = e->num_sectors;
             const fs_driver_t *drv = fs_probe_bdev(&test);
             if (!drv) continue;
             char dn[16], mp[32];
-            if (!got_sys && drv->fs_type == FS_TYPE_PFS3) {
-                k68_strcpy(dn, "DH0");
-                k68_strcpy(mp, "/sys");
-                got_sys = true;
-                dh_idx = (dh_idx == 0) ? 1 : dh_idx;
-            } else {
-                k68_snprintf(dn, sizeof(dn), "DH%d", dh_idx);
-                k68_snprintf(mp, sizeof(mp), "/mnt/dh%d", dh_idx);
-                dh_idx++;
-            }
+            k68_snprintf(dn, sizeof(dn), "DH%d", dh_idx);
+            k68_snprintf(mp, sizeof(mp), "/mnt/dh%d", dh_idx);
+            dh_idx++;
             vfs_mount_partition(dn, mp, dk, e->start_lba, e->num_sectors);
         }
     }

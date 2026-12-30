@@ -551,6 +551,7 @@ int  plugins_try_run_cmd(const char *cmd, const char *args);
 int cmd_hdpart(const char *args);
 int cmd_format(const char *args);
 int cmd_hdinstall(const char *args);
+int cmd_hdtoolbox(const char *args);
 int cmd_kmodctl(const char *args);
 int cmd_pluginctl(const char *args);
 int cmd_posixsh(const char *args);

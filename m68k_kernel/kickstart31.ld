@@ -22,6 +22,7 @@ SECTIONS
         *ks_amigados_*(.text* .rodata*)
         *ks_arexx_*(.text* .rodata*)
         *ks_m68k_kernel_posix_*(.text* .rodata*)
+        *ks_filesystems_partition_disk_install.c.o(.text* .rodata*)
     } > EXT_ROM
 
     .text 0x00F80040 : {

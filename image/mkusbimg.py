@@ -175,6 +175,14 @@ def main():
             f.write("; AmI x64 Shell Startup Script\nPrompt \"%N.%S> \"\nAlias ll List ALL\nAlias cls Echo \"*E[2J*E[H\" NOLINE\n")
         with open(os.path.join(sys_dir, "S", "Ed-Startup"), "w") as f:
             f.write("; AmigaOS68k Ed Startup\n")
+        os.makedirs(os.path.join(sys_dir, "ENVARC", "Sys"), exist_ok=True)
+        os.makedirs(os.path.join(sys_dir, "Prefs", "Env-Archive", "Sys"), exist_ok=True)
+        with open(os.path.join(sys_dir, "S", "AmIx64-Version"), "w") as f:
+            f.write("AmI x64 v0.7.4\n")
+        with open(os.path.join(sys_dir, "ENVARC", "Sys", "amix64_version.cfg"), "w") as f:
+            f.write("version=0.7.4\nname=AmI x64\n")
+        with open(os.path.join(sys_dir, "Prefs", "Env-Archive", "Sys", "amix64_version.cfg"), "w") as f:
+            f.write("version=0.7.4\nname=AmI x64\n")
         for sname, sbody in [
             ("SPat", ".key com/a,pat/a,opt1,opt2\n.bra {\n.ket }\nList {pat} FILES NOHEAD LFORMAT \"{com} *\"%s%s*\" {opt1} {opt2}\" TO T:spat_{$$}.tmp\nExecute T:spat_{$$}.tmp\nDelete >NIL: T:spat_{$$}.tmp\n"),
             ("DPat", ".key com/a,pat/a,opt1,opt2\n.bra {\n.ket }\nList {pat} DIRS NOHEAD LFORMAT \"{com} *\"%s%s*\" {opt1} {opt2}\" TO T:dpat_{$$}.tmp\nExecute T:dpat_{$$}.tmp\nDelete >NIL: T:dpat_{$$}.tmp\n"),

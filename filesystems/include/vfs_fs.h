@@ -142,6 +142,7 @@ typedef struct {
 
 int part_read(fs_bdev_t *bd, part_table_t *out);
 int part_write(fs_bdev_t *bd, const part_table_t *pt);
+void part_fill_entry_defaults(part_entry_t *e, int fs_type, int role_override);
 uint32_t part_crc32(const void *data, size_t len);
 
 /* Registered FS drivers */

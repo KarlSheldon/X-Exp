@@ -1851,6 +1851,7 @@ static const struct { const char *name; int (*fn)(const char *); } g_cmd_disp[] 
     { "UNMOUNT", dcmd_unmount }, { "DISMOUNT", dcmd_unmount }, { "DTINFO", dcmd_dtinfo },
     { "UNARC", dcmd_unarc_cli },
     { "HDPART", cmd_hdpart }, { "FORMAT", dcmd_format_wrap }, { "HDINSTALL", cmd_hdinstall },
+    { "HDTOOLBOX", cmd_hdtoolbox },
     { "KMODCTL", cmd_kmodctl }, { "PLUGINCTL", cmd_pluginctl }, { "POSIXSH", cmd_posixsh },
     { "IFCONFIG", cmd_ifconfig }, { "PING", cmd_ping }, { "NETSTAT", cmd_netstat },
     { "WGET", cmd_wget }, { "CURL", cmd_curl }, { "NSLOOKUP", cmd_nslookup }, { "HTTPSERVE", cmd_httpserve },
@@ -1912,7 +1913,7 @@ static const char g_prefs_cmds[] =
 
 static const char g_wb_apps[] =
     "MULTIVIEW CLOCK CALCULATOR FONTVIEWER EXCHANGE KEYSHOW "
-    "ICONEDIT TEXTEDIT MEMACS EDITPAD HDTOOLBOX INTELLIFONT "
+    "ICONEDIT TEXTEDIT MEMACS EDITPAD INTELLIFONT "
     "WBMENUPREFS MENUEDITOR WBMENUEDIT "
     "AMIGAGUIDE COLORS SAY INSTALLER TIME DEFICONS LACER "
     "PREPCARD BLANKER FKEY CROSSDOS HDBACKUP DISKIMAGE IHELP";

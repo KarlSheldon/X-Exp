@@ -2300,6 +2300,8 @@ static void wb_menu_populate_defaults(void) {
     wbm_add_ent(0, "Themes Prefs...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "prefs_themes");
     wbm_add_ent(0, "IconSets Prefs...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "prefs_iconsets");
     wbm_add_ent(0, "IconEdit / Converter...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "iconedit");
+    wbm_add_ent(0, "HDToolBox (Disk & Partition Manager)...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "hdtoolbox");
+    wbm_add_ent(0, "Install / Upgrade AmI x64...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "hdinstall_upgrade");
     wbm_add_ent(0, "Menu Prefs...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "prefs_menu");
     wbm_add_ent(0, "Workbench Menu Editor...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "wbmenuprefs");
     wbm_add_ent(0, "USB Prefs...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "prefs_usb");
@@ -3052,6 +3054,8 @@ static void wbm_exec_builtin(const char *t, struct Window *aw, drawer_win_t *dw)
     if (wb_strcmp(t, "prefs_themes") == 0) { wb_app_prefs_themes(); return; }
     if (wb_strcmp(t, "prefs_iconsets") == 0) { wb_app_prefs_iconsets(); return; }
     if (wb_strcmp(t, "iconedit") == 0) { wb_app_iconedit(NULL); return; }
+    if (wb_strcmp(t, "hdtoolbox") == 0) { wb_app_hdtoolbox_tab(HDTB_TAB_PARTITION); return; }
+    if (wb_strcmp(t, "hdinstall_upgrade") == 0) { wb_app_hdtoolbox_tab(HDTB_TAB_INSTALL); return; }
     if (wb_strcmp(t, "prefs_menu") == 0) { wb_app_prefs_menu(); return; }
     if (wb_strcmp(t, "wbmenuprefs") == 0) { wb_app_wbmenuprefs(NULL); return; }
     if (wb_strcmp(t, "prefs_usb") == 0) { wb_app_prefs_usb(); return; }

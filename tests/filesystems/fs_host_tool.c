@@ -14,6 +14,7 @@
 #endif
 #include <sys/stat.h>
 #include "vfs_fs.h"
+#include "disk_install.h"
 
 static int host_fseek(FILE *fp, uint64_t off, int whence) {
 #if defined(_WIN32)
@@ -212,15 +213,18 @@ static int run_part_selftest(void) {
         pt.entries[1].start_lba = 10240; pt.entries[1].num_sectors = 16384;
         pt.entries[1].role = PART_ROLE_SYS; pt.entries[1].mbr_type = 0x76;
         pt.entries[1].dos_type = 0x50465303U;
-        if (part_write(&bd, &pt) != 0 || part_read(&bd, &rt) != 0 || rt.scheme != vals[i] || rt.count != 2) {
-            fprintf(stderr, "FAIL partition round-trip %s\n", schemes[i]);
+        pt.entries[1].bootable = 1;
+        if (part_write(&bd, &pt) != 0 || part_read(&bd, &rt) != 0 || rt.scheme != vals[i] || rt.count != 2 ||
+            rt.entries[0].bootable != 0 || rt.entries[1].bootable != 1) {
+            fprintf(stderr, "FAIL partition round-trip %s (boot=%d/%d)\n",
+                    schemes[i], rt.entries[0].bootable, rt.entries[1].bootable);
             fclose(ctx.fp);
             host_unlink(path);
             return 1;
         }
         fclose(ctx.fp);
         host_unlink(path);
-        printf("PASS partition scheme %s (%d entries)\n", schemes[i], rt.count);
+        printf("PASS partition scheme %s (%d entries, bootable flag preserved)\n", schemes[i], rt.count);
     }
 
     /* APFS unencrypted R/W + persistence + encrypted RO enforcement */
@@ -280,6 +284,212 @@ static int run_part_selftest(void) {
         fclose(ctx.fp);
         host_unlink(ap);
         printf("PASS APFS unencrypted R/W + encrypted RO enforcement\n");
+    }
+
+    /* Format & probe ALL 14 writable filesystems via disk_format_partition */
+    {
+        char fp_img[256];
+        snprintf(fp_img, sizeof(fp_img), "%s/test_all14_fmt.img", tdir);
+        FILE *fp = fopen(fp_img, "w+b");
+        if (!fp || host_truncate(fp, 40ULL * 1024ULL * 1024ULL) != 0) { if (fp) fclose(fp); return 1; }
+        fclose(fp);
+        fs_bdev_t bd; file_bdev_ctx_t ctx;
+        open_bdev(fp_img, 0, 0, &bd, &ctx);
+        for (int i = 0; i < DISK_FS_WRITABLE_COUNT; i++) {
+            int fst = g_disk_writable_fs_types[i];
+            part_entry_t pe; memset(&pe, 0, sizeof(pe));
+            strcpy(pe.name, g_disk_writable_fs_names[i]);
+            pe.start_lba = 2048;
+            /* FAT12 requires small volume (< 8400 secs); FAT32 requires >= 65536 secs */
+            if (fst == FS_TYPE_FAT12) pe.num_sectors = 2048;
+            else if (fst == FS_TYPE_FAT16) pe.num_sectors = 32768;
+            else pe.num_sectors = 70000;
+            if (disk_format_partition(&bd, &pe, fst, "TESTVOL") != 0) {
+                fprintf(stderr, "FAIL disk_format_partition %s\n", g_disk_writable_fs_names[i]);
+                fclose(ctx.fp); host_unlink(fp_img); return 1;
+            }
+            int det = FS_TYPE_UNKNOWN;
+            if (disk_check_partition(&bd, &pe, &det) != 0) {
+                fprintf(stderr, "FAIL disk_check_partition %s (det=%d)\n", g_disk_writable_fs_names[i], det);
+                fclose(ctx.fp); host_unlink(fp_img); return 1;
+            }
+        }
+        fclose(ctx.fp);
+        host_unlink(fp_img);
+        printf("PASS disk_format_partition + check for all %d writable filesystems\n", DISK_FS_WRITABLE_COUNT);
+    }
+
+    /* FAT32 VFAT LFN round-trip (EFI/BOOT/BOOTX64.EFI, boot/kickstart31_ext.rom, boot/kmods/sample_drv.kmod) */
+    {
+        char lp[256];
+        snprintf(lp, sizeof(lp), "%s/test_fat32_lfn.img", tdir);
+        FILE *fp = fopen(lp, "w+b");
+        if (!fp || host_truncate(fp, 36ULL * 1024ULL * 1024ULL) != 0) { if (fp) fclose(fp); return 1; }
+        fclose(fp);
+        fs_bdev_t bd; file_bdev_ctx_t ctx;
+        open_bdev(lp, 0, 0, &bd, &ctx);
+        if (g_fat_driver.format(&bd, "ESP", FS_TYPE_FAT32) != 0) { fprintf(stderr, "FAIL FAT32 LFN format\n"); return 1; }
+        fs_mount_t *m = NULL;
+        if (g_fat_driver.mount(&bd, &m) != 0) { fprintf(stderr, "FAIL FAT32 LFN mount\n"); return 1; }
+        g_fat_driver.mkdir(m, "/EFI", 0755);
+        g_fat_driver.mkdir(m, "/EFI/BOOT", 0755);
+        g_fat_driver.mkdir(m, "/boot", 0755);
+        g_fat_driver.mkdir(m, "/boot/kmods", 0755);
+        const char *kdata = "AMIX64_EXTROM_PAYLOAD_TEST";
+        const char *mdata = "SAMPLE_DRV_KMOD_TEST";
+        uint32_t wr = 0, rd = 0; char rb[64]; memset(rb, 0, sizeof(rb));
+        if (g_fat_driver.write_file(m, "/EFI/BOOT/BOOTX64.EFI", 0, "EFI!", 4, &wr) != 0 ||
+            g_fat_driver.write_file(m, "/boot/kickstart31_ext.rom", 0, kdata, (uint32_t)strlen(kdata), &wr) != 0 ||
+            g_fat_driver.write_file(m, "/boot/kmods/sample_drv.kmod", 0, mdata, (uint32_t)strlen(mdata), &wr) != 0) {
+            fprintf(stderr, "FAIL FAT32 LFN write\n"); return 1;
+        }
+        g_fat_driver.unmount(m);
+        if (g_fat_driver.mount(&bd, &m) != 0 ||
+            g_fat_driver.read_file(m, "/boot/kickstart31_ext.rom", 0, rb, sizeof(rb), &rd) != 0 ||
+            strcmp(rb, kdata) != 0) {
+            fprintf(stderr, "FAIL FAT32 LFN remount readback (got '%s')\n", rb); return 1;
+        }
+        memset(rb, 0, sizeof(rb));
+        if (g_fat_driver.read_file(m, "/boot/kmods/sample_drv.kmod", 0, rb, sizeof(rb), &rd) != 0 ||
+            strcmp(rb, mdata) != 0) {
+            fprintf(stderr, "FAIL FAT32 LFN kmod readback\n"); return 1;
+        }
+        g_fat_driver.unmount(m);
+        fclose(ctx.fp);
+        host_unlink(lp);
+        printf("PASS FAT32 VFAT LFN creation & readback\n");
+    }
+
+    /* Full disk_prep_for_install (GPT/MBR/RDB), whole-drive install, partition install, & in-place upgrade */
+    {
+        char sp[256], dp1[256], dp2[256];
+        snprintf(sp, sizeof(sp), "%s/test_di_src.img", tdir);
+        snprintf(dp1, sizeof(dp1), "%s/test_di_whole.img", tdir);
+        snprintf(dp2, sizeof(dp2), "%s/test_di_part.img", tdir);
+        const char *imgs[3] = { sp, dp1, dp2 };
+        for (int i = 0; i < 3; i++) {
+            FILE *fp = fopen(imgs[i], "w+b");
+            if (!fp || host_truncate(fp, 48ULL * 1024ULL * 1024ULL) != 0) { if (fp) fclose(fp); return 1; }
+            fclose(fp);
+        }
+        fs_bdev_t sbd, d1bd, d2bd;
+        file_bdev_ctx_t sctx, d1ctx, d2ctx;
+        open_bdev(sp, 0, 0, &sbd, &sctx);
+        open_bdev(dp1, 0, 0, &d1bd, &d1ctx);
+        open_bdev(dp2, 0, 0, &d2bd, &d2ctx);
+
+        /* Test prep_for_install on RDB and MBR first */
+        part_table_t rpt, mpt;
+        if (disk_prep_for_install(&d2bd, PART_SCHEME_RDB, 0, "AmigaSys", &rpt, NULL, NULL) != 0 ||
+            rpt.scheme != PART_SCHEME_RDB || rpt.count != 1 || !rpt.entries[0].bootable) {
+            fprintf(stderr, "FAIL disk_prep_for_install RDB\n"); return 1;
+        }
+        if (disk_prep_for_install(&d2bd, PART_SCHEME_MBR, 4, "AmigaSys", &mpt, NULL, NULL) != 0 ||
+            mpt.scheme != PART_SCHEME_MBR || mpt.count != 2 || !mpt.entries[1].bootable) {
+            fprintf(stderr, "FAIL disk_prep_for_install MBR\n"); return 1;
+        }
+
+        /* Build synthetic source disk (GPT + ESP FAT32 + PFS3 SYS) */
+        part_table_t spt;
+        if (disk_prep_for_install(&sbd, PART_SCHEME_GPT, 4, "AmigaSys", &spt, NULL, NULL) != 0 ||
+            spt.count != 2 || !spt.entries[1].bootable) {
+            fprintf(stderr, "FAIL disk_prep_for_install GPT source\n"); return 1;
+        }
+        fs_bdev_t sesp = sbd, ssys = sbd;
+        sesp.part_lba = spt.entries[0].start_lba; sesp.total_sectors = spt.entries[0].num_sectors;
+        ssys.part_lba = spt.entries[1].start_lba; ssys.total_sectors = spt.entries[1].num_sectors;
+
+        fs_mount_t *sm = NULL;
+        uint32_t wr = 0;
+        if (g_fat_driver.mount(&sesp, &sm) != 0) return 1;
+        g_fat_driver.mkdir(sm, "/EFI", 0755); g_fat_driver.mkdir(sm, "/EFI/BOOT", 0755);
+        g_fat_driver.mkdir(sm, "/boot", 0755); g_fat_driver.mkdir(sm, "/boot/kmods", 0755);
+        g_fat_driver.write_file(sm, "/EFI/BOOT/BOOTX64.EFI", 0, "BOOTX64_NEW", 11, &wr);
+        g_fat_driver.write_file(sm, "/boot/kickstart31_ext.rom", 0, "EXTROM_V074", 11, &wr);
+        g_fat_driver.write_file(sm, "/boot/kmods/sample_drv.kmod", 0, "KMOD_NEW", 8, &wr);
+        g_fat_driver.unmount(sm);
+
+        if (g_pfs3_driver.mount(&ssys, &sm) != 0) return 1;
+        g_pfs3_driver.mkdir(sm, "/S", 0755);
+        g_pfs3_driver.mkdir(sm, "/C", 0755);
+        g_pfs3_driver.mkdir(sm, "/ENVARC", 0755);
+        g_pfs3_driver.mkdir(sm, "/ENVARC/Sys", 0755);
+        g_pfs3_driver.write_file(sm, "/S/Startup-Sequence", 0, "LoadWB\n", 7, &wr);
+        g_pfs3_driver.write_file(sm, "/S/User-Startup", 0, "; default\n", 10, &wr);
+        g_pfs3_driver.write_file(sm, "/C/Version", 0, "NEW_VERSION_074\n", 16, &wr);
+        g_pfs3_driver.set_mtime(sm, "/C/Version", 2000000000ULL);
+        g_pfs3_driver.write_file(sm, "/C/SameFile", 0, "UNCHANGED_1234", 14, &wr);
+        g_pfs3_driver.set_mtime(sm, "/C/SameFile", 1700000000ULL);
+        g_pfs3_driver.symlink(sm, "Version", "/C/VerLink");
+        g_pfs3_driver.unmount(sm);
+
+        /* Test Whole-Drive Install */
+        disk_op_result_t res;
+        if (disk_install_whole_drive(&sesp, &ssys, &d1bd, PART_SCHEME_GPT, "AmigaSys", &res, NULL, NULL) != 0) {
+            fprintf(stderr, "FAIL disk_install_whole_drive: %s\n", res.summary); return 1;
+        }
+        char ver[48];
+        part_table_t d1pt; part_read(&d1bd, &d1pt);
+        if (disk_read_installed_version(&d1bd, &d1pt.entries[1], ver, sizeof(ver)) != 0 ||
+            strcmp(ver, AMIX64_SYS_VERSION) != 0) {
+            fprintf(stderr, "FAIL whole-drive version stamp (got '%s')\n", ver); return 1;
+        }
+
+        /* Seed target with older file, user data, and obsolete incompatible settings -> test Upgrade */
+        fs_bdev_t d1esp = d1bd, d1sys = d1bd;
+        d1esp.part_lba = d1pt.entries[0].start_lba; d1esp.total_sectors = d1pt.entries[0].num_sectors;
+        d1sys.part_lba = d1pt.entries[1].start_lba; d1sys.total_sectors = d1pt.entries[1].num_sectors;
+
+        fs_mount_t *dm = NULL;
+        if (g_pfs3_driver.mount(&d1sys, &dm) != 0) return 1;
+        g_pfs3_driver.write_file(dm, "/C/Version", 0, "OLD_V05\n", 8, &wr);
+        g_pfs3_driver.set_mtime(dm, "/C/Version", 1600000000ULL);
+        g_pfs3_driver.write_file(dm, "/S/User-Startup", 0, "; MY CUSTOM STARTUP\n", 20, &wr);
+        g_pfs3_driver.mkdir(dm, "/Work", 0755);
+        g_pfs3_driver.write_file(dm, "/Work/UserNotes.txt", 0, "KEEP_ME_SAFE", 12, &wr);
+        g_pfs3_driver.write_file(dm, "/ENVARC/Sys/aix_version.cfg", 0, "0.5", 3, &wr);
+        g_pfs3_driver.write_file(dm, "/ENVARC/Sys/wbmenus_v1.cfg", 0, "old", 3, &wr);
+        g_pfs3_driver.write_file(dm, "/ENVARC/Sys/printer_legacy.prefs", 0, "old", 3, &wr);
+        g_pfs3_driver.write_file(dm, "/ENVARC/Sys/wbmenus.cfg", 0, "# WBMENU_V1\nlegacy\n", 19, &wr);
+        g_pfs3_driver.unmount(dm);
+
+        if (disk_upgrade_inplace(&sesp, &ssys, &d1bd, 1, 1, 1, &res, NULL, NULL) != 0) {
+            fprintf(stderr, "FAIL disk_upgrade_inplace: %s\n", res.summary); return 1;
+        }
+        if (res.settings_removed < 4 || res.esp_files_updated < 1) {
+            fprintf(stderr, "FAIL upgrade stats (removed=%u esp=%u)\n", res.settings_removed, res.esp_files_updated);
+            return 1;
+        }
+
+        if (g_pfs3_driver.mount(&d1sys, &dm) != 0) return 1;
+        char rb[64]; uint32_t rd = 0; fs_stat_t st;
+        memset(rb, 0, sizeof(rb));
+        g_pfs3_driver.read_file(dm, "/C/Version", 0, rb, sizeof(rb), &rd);
+        if (strcmp(rb, "NEW_VERSION_074\n") != 0) { fprintf(stderr, "FAIL upgrade did not update Version\n"); return 1; }
+        memset(rb, 0, sizeof(rb));
+        g_pfs3_driver.read_file(dm, "/Work/UserNotes.txt", 0, rb, sizeof(rb), &rd);
+        if (strcmp(rb, "KEEP_ME_SAFE") != 0) { fprintf(stderr, "FAIL upgrade lost user data\n"); return 1; }
+        memset(rb, 0, sizeof(rb));
+        g_pfs3_driver.read_file(dm, "/S/User-Startup", 0, rb, sizeof(rb), &rd);
+        if (strcmp(rb, "; MY CUSTOM STARTUP\n") != 0) { fprintf(stderr, "FAIL upgrade overwrote User-Startup\n"); return 1; }
+        if (g_pfs3_driver.stat(dm, "/ENVARC/Sys/aix_version.cfg", &st) == 0 ||
+            g_pfs3_driver.stat(dm, "/ENVARC/Sys/wbmenus_v1.cfg", &st) == 0 ||
+            g_pfs3_driver.stat(dm, "/ENVARC/Sys/printer_legacy.prefs", &st) == 0 ||
+            g_pfs3_driver.stat(dm, "/ENVARC/Sys/wbmenus.cfg", &st) == 0) {
+            fprintf(stderr, "FAIL upgrade left incompatible legacy settings!\n"); return 1;
+        }
+        g_pfs3_driver.unmount(dm);
+        printf("PASS in-place upgrade (%u updated, %u skipped, %u legacy cleaned, %u ESP)\n",
+               res.files_copied, res.files_skipped, res.settings_removed, res.esp_files_updated);
+
+        /* Test Install to Selected Partition (dp2 already has MBR from above) */
+        if (disk_install_to_partition(&sesp, &ssys, &d2bd, 1, 1, 1, "PartSys", &res, NULL, NULL) != 0) {
+            fprintf(stderr, "FAIL disk_install_to_partition: %s\n", res.summary); return 1;
+        }
+
+        fclose(sctx.fp); fclose(d1ctx.fp); fclose(d2ctx.fp);
+        host_unlink(sp); host_unlink(dp1); host_unlink(dp2);
+        printf("PASS disk_prep_for_install (GPT/MBR/RDB), whole-drive install, & partition install\n");
     }
     return 0;
 }

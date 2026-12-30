@@ -64,6 +64,7 @@ if(BUILD_HOST_TESTS)
 
     add_executable(fs_host_tool
         filesystems/partition/part_engine.c
+        filesystems/partition/disk_install.c
         filesystems/pfs3/pfs3_fs.c
         filesystems/amigafs/amigafs.c
         filesystems/modules/fat_fs.c
@@ -105,6 +106,7 @@ if(BUILD_HOST_TESTS)
         kickstart/libs/dt_video_codecs.c
         kickstart/libs/dt_archive_codecs.c
         filesystems/partition/part_engine.c
+        filesystems/partition/disk_install.c
         filesystems/pfs3/pfs3_fs.c
         filesystems/amigafs/amigafs.c
         filesystems/modules/fat_fs.c
@@ -449,6 +451,7 @@ if(BUILD_M68K_OS)
         workbench/utilities/wb_utilities.c
         workbench/utilities/wb_tools.c
         workbench/utilities/wb_iconedit.c
+        workbench/utilities/wb_hdtoolbox.c
         workbench/utilities/wb_commodities.c
         workbench/utilities/wb_commodities_ext.c
         workbench/utilities/wb_scanner.c
@@ -458,6 +461,7 @@ if(BUILD_M68K_OS)
         workbench/prefs/wb_prefs_mesa.c
         workbench/prefs/wb_prefs_internet.c
         filesystems/partition/part_engine.c
+        filesystems/partition/disk_install.c
         filesystems/pfs3/pfs3_fs.c
         filesystems/amigafs/amigafs.c
         filesystems/modules/fat_fs.c

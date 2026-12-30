@@ -658,7 +658,13 @@ void wb_app_say(const char *text) {
     intuition_redraw_all();
 }
 
-static const char *const g_fmt_fs[6] = { "PFS3", "FFS", "OFS", "FAT32", "EXT4", NULL };
+static const char *const g_fmt_fs[15] = {
+    "PFS3", "OFS", "FFS",
+    "FAT12", "FAT16", "FAT32", "exFAT",
+    "ext2", "ext3", "ext4",
+    "NTFS", "HFS", "HFS+", "APFS",
+    NULL
+};
 typedef struct fmt_ui_st {
     struct Gadget *glist, *g_drv, *g_lbl;
     int fs_idx;
@@ -685,7 +691,7 @@ static void fmt_ui_ev(struct Window *w, struct IntuiMessage *m) {
     if (m->Class == IDCMP_GADGETUP) {
         struct Gadget *g = (struct Gadget *)m->IAddress;
         if (!g) return;
-        if (g->GadgetID == 3) st->fs_idx = (int)(gt_get_val(g) % 5U);
+        if (g->GadgetID == 3) st->fs_idx = (int)(gt_get_val(g) % 14U);
         else if (g->GadgetID == 4) st->quick = (gt_get_val(g) != 0);
         else if (g->GadgetID == 5) {
             struct StringInfo *ds = (struct StringInfo *)st->g_drv->SpecialInfo;
@@ -1087,7 +1093,7 @@ static void ug_open(int kind, const char *title, const char *b1, const char *b2,
 void wb_app_nofastmem(void) { g_nofast_active = !g_nofast_active; ug_open(0, "Memory Policy (NoFastMem)", "Toggle NoFast", "FastMemFirst", 440, 170); }
 void wb_app_fastmemfirst(void) { g_nofast_active = FALSE; ug_open(0, "Memory Policy (FastMemFirst)", "Toggle NoFast", "FastMemFirst", 440, 170); }
 void wb_app_rexxmast(void) { ug_open(1, "RexxMast - ARexx Server", "Start REXX", "Test RX", 440, 260); }
-void wb_app_hdinstall(void) { ug_open(2, "HDInstall - Install to Disk", "Install Selected", "Refresh", 500, 260); }
+void wb_app_hdinstall(void) { wb_app_hdtoolbox_tab(HDTB_TAB_INSTALL); }
 
 /* ==================== DiskDoctor v47 (Volume Validator) ==================== */
 #define DD_MAX_LINES 32
@@ -1477,40 +1483,8 @@ void wb_app_installer(const char *script) {
     EasyRequestArgs(NULL, &es, NULL, NULL);
 }
 
-static void hdtb_draw(struct Window *w, struct RastPort *rp) {
-    (void)w;
-    LONG y = 20;
-    gfx_draw_text_argb(rp, 10, y, "HDToolBox - Discovered Block Devices (NVMe/AHCI/USB):", -1, 0xFF003388U, 0, FALSE); y += 20;
-    for (int i = 0; i < k68_blk_count(); i++) {
-        k68_disk_t *dk = k68_blk_get(i);
-        char line[96];
-        wb_snprintf(line, sizeof(line), "%s  (%llu MiB)  %s", dk->name,
-                    (unsigned long long)((dk->total_sectors * dk->sector_size) / (1024ULL * 1024ULL)), dk->model);
-        gfx_draw_text_argb(rp, 14, y, line, -1, 0xFF000000U, 0, FALSE); y += 16;
-    }
-    y += 10;
-    gfx_draw_text_argb(rp, 10, y, "Mounted AmigaDOS Volumes:", -1, 0xFF003388U, 0, FALSE); y += 20;
-    for (int i = 0; i < vfs_mount_count(); i++) {
-        k68_mount_t *mt = vfs_get_mount(i);
-        char line[96];
-        wb_snprintf(line, sizeof(line), "%s: -> %s [%s] '%s'", mt->dev_name, mt->mount_path, mt->mnt->drv->name, mt->mnt->label);
-        gfx_draw_text_argb(rp, 14, y, line, -1, 0xFF000000U, 0, FALSE); y += 16;
-    }
-}
-void wb_app_hdtoolbox(void) {
-    struct TagItem wt[] = {
-        { WA_Left, 220 }, { WA_Top, 160 }, { WA_Width, 460 }, { WA_Height, 220 },
-        { WA_Title, (ULONG)(uintptr_t)"HDToolBox" },
-        { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ICONIFY | WFLG_SIZEGADGET | WFLG_VSCROLL | WFLG_HSCROLL | WFLG_ACTIVATE },
-        { TAG_DONE, 0 }
-    };
-    struct Window *w = OpenWindowTagList(NULL, wt);
-    if (w) {
-        w->OnRedraw = hdtb_draw;
-        intuition_set_scroll(w, 440, (k68_blk_count() + vfs_mount_count()) * 16 + 80, 0, 0);
-    }
-    intuition_redraw_all();
-}
+/* Full GUI HDToolBox moved to workbench/utilities/wb_hdtoolbox.c */
+
 
 void wb_app_fixfonts(void) {
     df_fix_stats_t fst;

@@ -137,6 +137,8 @@ int part_read(fs_bdev_t *bd, part_table_t *out) {
                 e->start_lba   = fs_rd64le(p + 32);
                 uint64_t end_l = fs_rd64le(p + 40);
                 e->num_sectors = (end_l >= e->start_lba) ? (end_l - e->start_lba + 1ULL) : 0;
+                uint64_t attrs = fs_rd64le(p + 48);
+                e->bootable    = (attrs & (1ULL << 2)) ? 1 : 0;
                 gpt_name_decode(p + 56, e->name);
                 if (guid_eq(p, GUID_ESP)) e->role = PART_ROLE_ESP;
                 else if (guid_eq(p, GUID_AMIGA_PFS3)) e->role = PART_ROLE_SYS;
@@ -241,6 +243,7 @@ int part_write(fs_bdev_t *bd, const part_table_t *pt) {
 
             fs_wr64le(p + 32, e->start_lba);
             fs_wr64le(p + 40, e->start_lba + e->num_sectors - 1ULL);
+            fs_wr64le(p + 48, e->bootable ? (1ULL << 2) : 0ULL);
             gpt_name_encode(e->name, p + 56);
         }
         uint32_t ents_crc = part_crc32(ents, sizeof(ents));
@@ -340,3 +343,92 @@ int part_write(fs_bdev_t *bd, const part_table_t *pt) {
 
     return -1;
 }
+
+void part_fill_entry_defaults(part_entry_t *e, int fs_type, int role_override) {
+    if (!e) return;
+    mem_z(e->type_guid, 16);
+    switch (fs_type) {
+        case FS_TYPE_PFS3:
+            e->role = (uint8_t)(role_override >= 0 ? role_override : PART_ROLE_SYS);
+            e->mbr_type = 0x76;
+            e->dos_type = 0x50465303U; /* 'PFS\3' */
+            mem_c(e->type_guid, GUID_AMIGA_PFS3, 16);
+            break;
+        case FS_TYPE_OFS:
+            e->role = (uint8_t)(role_override >= 0 ? role_override : PART_ROLE_DATA);
+            e->mbr_type = 0x76;
+            e->dos_type = 0x444F5300U; /* 'DOS\0' */
+            mem_c(e->type_guid, GUID_AMIGA_PFS3, 16);
+            break;
+        case FS_TYPE_FFS:
+            e->role = (uint8_t)(role_override >= 0 ? role_override : PART_ROLE_DATA);
+            e->mbr_type = 0x76;
+            e->dos_type = 0x444F5303U; /* 'DOS\3' */
+            mem_c(e->type_guid, GUID_AMIGA_PFS3, 16);
+            break;
+        case FS_TYPE_FAT12:
+            e->role = (uint8_t)(role_override >= 0 ? role_override : PART_ROLE_WIN);
+            e->mbr_type = 0x01;
+            e->dos_type = 0x4D534400U; /* 'MSD\0' */
+            mem_c(e->type_guid, GUID_MS_DATA, 16);
+            break;
+        case FS_TYPE_FAT16:
+            e->role = (uint8_t)(role_override >= 0 ? role_override : PART_ROLE_WIN);
+            e->mbr_type = 0x06;
+            e->dos_type = 0x4D534400U; /* 'MSD\0' */
+            mem_c(e->type_guid, GUID_MS_DATA, 16);
+            break;
+        case FS_TYPE_FAT32:
+            if (role_override == PART_ROLE_ESP) {
+                e->role = PART_ROLE_ESP;
+                e->mbr_type = 0xEF;
+                mem_c(e->type_guid, GUID_ESP, 16);
+            } else {
+                e->role = (uint8_t)(role_override >= 0 ? role_override : PART_ROLE_WIN);
+                e->mbr_type = 0x0C;
+                mem_c(e->type_guid, GUID_MS_DATA, 16);
+            }
+            e->dos_type = 0x46415432U; /* 'FAT2' */
+            break;
+        case FS_TYPE_EXFAT:
+            e->role = (uint8_t)(role_override >= 0 ? role_override : PART_ROLE_WIN);
+            e->mbr_type = 0x07;
+            e->dos_type = 0x45584654U; /* 'EXFT' */
+            mem_c(e->type_guid, GUID_MS_DATA, 16);
+            break;
+        case FS_TYPE_NTFS:
+            e->role = (uint8_t)(role_override >= 0 ? role_override : PART_ROLE_WIN);
+            e->mbr_type = 0x07;
+            e->dos_type = 0x4E544653U; /* 'NTFS' */
+            mem_c(e->type_guid, GUID_MS_DATA, 16);
+            break;
+        case FS_TYPE_EXT2:
+        case FS_TYPE_EXT3:
+        case FS_TYPE_EXT4:
+            e->role = (uint8_t)(role_override >= 0 ? role_override : PART_ROLE_LINUX);
+            e->mbr_type = 0x83;
+            e->dos_type = 0x45585434U; /* 'EXT4' */
+            mem_c(e->type_guid, GUID_LINUX, 16);
+            break;
+        case FS_TYPE_HFS:
+        case FS_TYPE_HFSPLUS:
+            e->role = (uint8_t)(role_override >= 0 ? role_override : PART_ROLE_APPLE);
+            e->mbr_type = 0xAF;
+            e->dos_type = 0x4846532BU; /* 'HFS+' */
+            mem_c(e->type_guid, GUID_APPLE_HFS, 16);
+            break;
+        case FS_TYPE_APFS:
+            e->role = (uint8_t)(role_override >= 0 ? role_override : PART_ROLE_APPLE);
+            e->mbr_type = 0xAF;
+            e->dos_type = 0x41504653U; /* 'APFS' */
+            mem_c(e->type_guid, GUID_APPLE_APFS, 16);
+            break;
+        default:
+            e->role = (uint8_t)(role_override >= 0 ? role_override : PART_ROLE_DATA);
+            e->mbr_type = 0x0C;
+            e->dos_type = 0x50465303U;
+            mem_c(e->type_guid, GUID_MS_DATA, 16);
+            break;
+    }
+}
+
