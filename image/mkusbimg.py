@@ -95,7 +95,7 @@ def main():
         for d in [
             "S", "C", "Libs", "Devs", "L", "Plugins", "REXX", "Rexxc", "Tests",
             "Classes", "Locale", "Storage", "Expansion", "System", "Tools",
-            "Utilities", "Prefs", "WBStartup", "Fonts", "MUI", "MUI/Libs",
+            "Development", "Apps", "Utilities", "Prefs", "WBStartup", "Fonts", "MUI", "MUI/Libs",
             "MUI/Libs/mui", "MUI/Demos", "MUI/Docs", "Demos", "NDK", "bin", "etc",
             "tmp", "root", "usr/local/bin"
         ]:
@@ -163,7 +163,7 @@ def main():
                 "AddDataTypes REFRESH QUIET\n"
                 "IPrefs\n"
                 "ConClip\n"
-                "Path SYS:C SYS:System SYS:Utilities SYS:Tools SYS:Prefs SYS:Rexxc SYS:REXX SYS:Tests SYS:S NDK:Tools ADD\n"
+                "Path SYS:C SYS:System SYS:Utilities SYS:Tools SYS:Development SYS:Prefs SYS:Rexxc SYS:REXX SYS:Tests SYS:S NDK:Tools ADD\n"
                 "If EXISTS S:User-Startup\n"
                 "  Execute S:User-Startup\n"
                 "EndIf\n"
@@ -761,19 +761,19 @@ def main():
             dst_ex = os.path.join(sys_dir, "Examples", "Asm")
             copy_tree_symlinks(asm_ex_src, dst_ex)
             print("[mkusbimg] Staged 68060 assembly examples -> SYS:Examples/Asm/")
-        # Stage KarlSheldon MC68060 Application Suite in dedicated SYS:Apps/<Repo>/ folders
+        # Stage KarlSheldon MC68060 Application Suite in dedicated SYS:Apps/<Repo>/ or SYS:Development/<Repo>/ folders
         _suite_specs = [
-            ("AiWriter", "AiWriter", "suite_AiWriter", (55, 115, 195),
+            ("Apps", "AiWriter", "AiWriter", "suite_AiWriter", (55, 115, 195),
              ["aiwriter", "AiWriter", "aiwiter"]),
-            ("AmigaBasic", "AmigaBasic", "suite_AmigaBasic", (60, 155, 115),
+            ("Development", "AmigaBasic", "AmigaBasic", "suite_AmigaBasic", (60, 155, 115),
              ["amigabasic", "AmigaBasic"]),
-            ("AiSheet", "AiSheet", "suite_AiSheet", (50, 145, 85),
+            ("Apps", "AiSheet", "AiSheet", "suite_AiSheet", (50, 145, 85),
              ["aisheet", "AiSheet"]),
-            ("AiPage", "AiPage", "suite_AiPage", (155, 85, 175),
+            ("Apps", "AiPage", "AiPage", "suite_AiPage", (155, 85, 175),
              ["aipage", "AiPage"]),
-            ("Ai-Basic", "ABasiC", "suite_ABasiC", (45, 140, 165),
+            ("Development", "Ai-Basic", "ABasiC", "suite_ABasiC", (45, 140, 165),
              ["abasic", "ABasiC", "ai-basic", "aibasic"]),
-            ("AmiGimp", "AmiGimp", "suite_AmiGimp", (205, 120, 55),
+            ("Apps", "AmiGimp", "AmiGimp", "suite_AmiGimp", (205, 120, 55),
              ["amigimp", "AmiGimp"]),
         ]
         _img_dir = os.path.dirname(os.path.abspath(__file__))
@@ -784,20 +784,26 @@ def main():
         _ub_dir = os.path.join(sys_dir, "usr", "bin")
         os.makedirs(_ub_dir, exist_ok=True)
         _apps_root = os.path.join(sys_dir, "Apps")
+        _dev_root = os.path.join(sys_dir, "Development")
         os.makedirs(_apps_root, exist_ok=True)
+        os.makedirs(_dev_root, exist_ok=True)
         if not os.path.isfile(os.path.join(sys_dir, "Apps.info")):
             with open(os.path.join(sys_dir, "Apps.info"), "wb") as _f:
                 _f.write(_build_info_bytes(2, (55, 130, 210), drawer_pos=(90, 60, 560, 340)))
+        if not os.path.isfile(os.path.join(sys_dir, "Development.info")):
+            with open(os.path.join(sys_dir, "Development.info"), "wb") as _f:
+                _f.write(_build_info_bytes(2, (55, 105, 195), drawer_pos=(100, 70, 560, 340)))
         _staged_apps = 0
         _staged_docs = 0
-        for _repo, _bin_name, _build_name, _col, _syms in _suite_specs:
+        for _parent_dir, _repo, _bin_name, _build_name, _col, _syms in _suite_specs:
             _src_repo = os.path.join(_suite_root, _repo)
             _src_bin = os.path.join(build_dir, _build_name)
             if not os.path.isdir(_src_repo) or not os.path.isfile(_src_bin):
                 continue
-            _dst_app = os.path.join(_apps_root, _repo)
+            _parent_root = os.path.join(sys_dir, _parent_dir)
+            _dst_app = os.path.join(_parent_root, _repo)
             os.makedirs(_dst_app, exist_ok=True)
-            with open(os.path.join(_apps_root, f"{_repo}.info"), "wb") as _f:
+            with open(os.path.join(_parent_root, f"{_repo}.info"), "wb") as _f:
                 _f.write(_build_info_bytes(2, _col, drawer_pos=(110, 75, 560, 340)))
             _dst_bin = os.path.join(_dst_app, _bin_name)
             shutil.copy2(_src_bin, _dst_bin)
@@ -856,13 +862,13 @@ def main():
                 _sp = os.path.join(_ub_dir, _sym)
                 if os.path.lexists(_sp):
                     os.unlink(_sp)
-                os.symlink(f"/sys/Apps/{_repo}/{_bin_name}", _sp)
+                os.symlink(f"/sys/{_parent_dir}/{_repo}/{_bin_name}", _sp)
             _staged_apps += 1
         _up_json = os.path.join(_suite_root, "UPSTREAM_APPS.json")
         if os.path.isfile(_up_json):
             shutil.copy2(_up_json, os.path.join(_apps_root, "UPSTREAM_APPS.json"))
         if _staged_apps:
-            print(f"[mkusbimg] Staged {_staged_apps} KarlSheldon apps -> SYS:Apps/ ({_staged_docs} docs/manuals/examples with icons)")
+            print(f"[mkusbimg] Staged {_staged_apps} KarlSheldon apps -> SYS:Apps/ & SYS:Development/ ({_staged_docs} docs/manuals/examples with icons)")
         rexx_dir = os.path.join(sys_dir, "REXX")
         os.makedirs(rexx_dir, exist_ok=True)
         with open(os.path.join(rexx_dir, "aixasm_demo.rexx"), "w", encoding="utf-8", newline="\n") as rf:

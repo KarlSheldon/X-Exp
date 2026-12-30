@@ -71,7 +71,7 @@ static void init_default_items(void) {
         { "Web",       "SYS:Tools/AmigaWeb",    0xFF38BDF8U, 0xFF0369A1U, 1 },
         { "MultiView", "SYS:Utilities/MultiView",0xFFA78BFAU, 0xFF5B21B6U, 2 },
         { "TextEdit",  "SYS:Tools/TextEdit",    0xFFFBBF24U, 0xFFD97706U, 3 },
-        { "BP7 IDE",   "SYS:Tools/BP7",         0xFF60A5FAU, 0xFF1D4ED8U, 4 },
+        { "BP7 IDE",   "SYS:Development/BP7IDE",0xFF60A5FAU, 0xFF1D4ED8U, 4 },
         { "SysSpeed",  "SYS:Tools/SysSpeed",    0xFF34D399U, 0xFF047857U, 5 },
         { "Prefs",     "SYS:Prefs",             0xFF94A3B8U, 0xFF334155U, 6 },
         { "Calc",      "SYS:Tools/Calculator",  0xFFFB7185U, 0xFFBE123CU, 7 },

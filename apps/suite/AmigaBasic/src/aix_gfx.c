@@ -38,8 +38,12 @@ void ab_sys_init(void)
     s_hold_ms = (henv && henv[0]) ? atoi(henv) : 0;
     s_elapsed = 0;
     s_printed_ready = 0;
-    if (access("examples", F_OK) != 0 && access("/sys/Apps/AmigaBasic/examples", F_OK) == 0) {
-        (void)chdir("/sys/Apps/AmigaBasic");
+    if (access("examples", F_OK) != 0) {
+        if (access("/sys/Development/AmigaBasic/examples", F_OK) == 0) {
+            (void)chdir("/sys/Development/AmigaBasic");
+        } else if (access("/sys/Apps/AmigaBasic/examples", F_OK) == 0) {
+            (void)chdir("/sys/Apps/AmigaBasic");
+        }
     }
 }
 

@@ -1626,7 +1626,17 @@ def main():
             "@database Tools.guide\n"
             "@node MAIN \"Workbench Tools\"\n"
             "Includes Calculator, IconEdit, TextEdit, MEmacs, EditPad, ShowConfig, KeyShow,\n"
-            "FontViewer, HDBackup, DiskImage, PrintFiles, PrintPreview, Scanner, AmigaWeb, BP7IDE.\n"
+            "FontViewer, HDBackup, DiskImage, PrintFiles, PrintPreview, Scanner, AmigaWeb.\n"
+            "Development IDEs live in SYS:Development/ (see Development.guide).\n"
+            "@endnode\n"
+        ),
+        "Development.guide": (
+            "@database Development.guide\n"
+            "@node MAIN \"Development IDEs\"\n"
+            "All AmI x64 IDEs live in SYS:Development/:\n"
+            "AiXDev (C/C++/Make IDE), AiXAsm (68060 Assembler/Debugger IDE),\n"
+            "BP7IDE (Turbo/Borland Pascal 7 IDE), PyIDE (Python 3.12 IDE),\n"
+            "RustIDE (Rust 2021 IDE), AmigaBasic, and Ai-Basic (ABasiC).\n"
             "@endnode\n"
         ),
         "Commodities.guide": (
@@ -3389,6 +3399,7 @@ def main():
     with open(os.path.join(sys_dir, "Disk.info"), "wb") as f: f.write(build_info_bytes(1, (46,105,181), drawer_pos=(90, 60, 560, 360)))
     drawer_defs = [
         ("System", (60,110,175)), ("Utilities", (60,145,110)), ("Tools", (185,115,45)),
+        ("Development", (55,105,195)),
         ("Tools/Commodities", (155,75,160)), ("Prefs", (185,65,65)), ("Prefs/Presets", (175,90,90)),
         ("Prefs/Presets/Backdrops", (140,100,175)), ("Prefs/Presets/Pointers", (220,90,70)),
         ("Prefs/Presets/Sounds", (65,165,90)), ("Prefs/Presets/Palettes", (215,130,50)),
@@ -3415,11 +3426,11 @@ def main():
         ("Demos", (215,65,65)),
         ("Apps", (55,130,210)),
         ("Apps/AiWriter", (55,115,195)),
-        ("Apps/AmigaBasic", (60,155,115)),
         ("Apps/AiSheet", (50,145,85)),
         ("Apps/AiPage", (155,85,175)),
-        ("Apps/Ai-Basic", (45,140,165)),
         ("Apps/AmiGimp", (205,120,55)),
+        ("Development/AmigaBasic", (60,155,115)),
+        ("Development/Ai-Basic", (45,140,165)),
     ]
     for d, col in drawer_defs:
         wt = 5 if d == "Trashcan" else 2
@@ -3439,15 +3450,19 @@ def main():
             ("MultiView",(200,65,65)), ("Clock",(70,130,200)), ("More",(120,140,160)),
             ("Say",(90,170,90)), ("AmigaGuide",(210,160,50)), ("UnArc",(175,115,50)), ("Installer",(65,145,185)),
         ],
+        "Development": [
+            ("AiXDev",(45,95,195)), ("AiXAsm",(65,90,210)), ("BP7IDE",(20,50,175)),
+            ("PyIDE",(55,115,175)), ("RustIDE",(206,86,42)),
+        ],
         "Tools": [
             ("Calculator",(68,170,85)), ("IconEdit",(200,100,60)), ("TextEdit",(70,120,190)),
             ("MEmacs",(70,120,190)), ("EditPad",(80,130,185)), ("Colors",(210,95,85)),
             ("ShowConfig",(120,120,140)), ("KeyShow",(140,100,180)), ("FontViewer",(220,170,40)),
             ("HDBackup",(145,115,65)), ("DiskImage",(55,130,195)),
-            ("PrintFiles",(150,150,155)), ("PrintPreview",(110,145,195)), ("Scanner",(90,145,195)), ("AmigaWeb",(35,120,210)), ("BP7IDE",(20,50,175)), ("CMD",(150,150,155)),
+            ("PrintFiles",(150,150,155)), ("PrintPreview",(110,145,195)), ("Scanner",(90,145,195)), ("AmigaWeb",(35,120,210)), ("CMD",(150,150,155)),
             ("AmigaWebIRC",(40,145,195)), ("AmiTelnet",(55,105,155)), ("AmigaFTP60",(65,155,115)), ("AmiJS",(205,165,45)),
             ("AmiWork",(95,125,185)), ("AmigaMarkdown",(70,135,175)), ("AmigaJSON",(175,125,55)), ("AmigaPDF",(185,60,60)),
-            ("SysSpeed",(52,185,125)), ("KModCtl",(115,135,165)), ("AminetSearch",(45,155,205)), ("AiXDev",(45,95,195)), ("AiXAsm",(65,90,210)), ("PyIDE",(55,115,175)), ("RustIDE",(206,86,42)), ("AiXHelp",(55,145,195)),
+            ("SysSpeed",(52,185,125)), ("KModCtl",(115,135,165)), ("AminetSearch",(45,155,205)), ("AiXHelp",(55,145,195)),
             ("GraphicDump",(150,150,155)), ("InitPrinter",(150,150,155)), ("PrepCard",(150,150,155)), ("Lacer",(150,150,155)),
             ("Aerion",(66,133,244)), ("ClipManager",(55,165,225)),
         ],

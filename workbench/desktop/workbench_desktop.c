@@ -1546,12 +1546,13 @@ void wb_desktop_open_file(const char *path) {
             FreeDiskObject(dob); wb_desktop_run_command(cmd); return;
         }
         if (wb_stricmp(dtb, "MultiView") != 0) {
-            char cands[4][160];
+            char cands[5][160];
             wb_snprintf(cands[0], sizeof(cands[0]), "%s", dt);
             wb_snprintf(cands[1], sizeof(cands[1]), "C:%s", dtb);
             wb_snprintf(cands[2], sizeof(cands[2]), "SYS:Utilities/%s", dtb);
             wb_snprintf(cands[3], sizeof(cands[3]), "SYS:Tools/%s", dtb);
-            for (int ci = 0; ci < 4; ci++) {
+            wb_snprintf(cands[4], sizeof(cands[4]), "SYS:Development/%s", dtb);
+            for (int ci = 0; ci < 5; ci++) {
                 UBYTE magic[4]; uint32_t got = 0;
                 if (vfs_read_at(cands[ci], 0, magic, 4, &got) == 0 && got == 4 &&
                     magic[0] == 0 && magic[1] == 0 && magic[2] == 0x03 && magic[3] == 0xF3) {
@@ -2318,6 +2319,7 @@ static void wb_menu_populate_defaults(void) {
     wbm_add_ent(0, "AmI x64 Asm 68060 IDE...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "aixasm");
     wbm_add_ent(0, "AmI x64 PyIDE (Python 3.12)...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "aipyide");
     wbm_add_ent(0, "AmI x64 RustIDE (Rust 2021)...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "airustide");
+    wbm_add_ent(0, "Open SYS:Development Drawer", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "drawer:SYS:Development");
 
     /* 4: Internet */
     wbm_add_menu("Internet");

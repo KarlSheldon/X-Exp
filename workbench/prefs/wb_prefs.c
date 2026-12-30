@@ -4639,10 +4639,10 @@ void wb_app_aerion(const char *arg)        { wb_desktop_spawn_app("/usr/bin/aeri
 void wb_app_clipmanager(const char *arg)   { wb_desktop_spawn_app("/usr/bin/clipman", (arg && arg[0]) ? arg : ""); }
 void wb_app_clipprefs(const char *arg)     { wb_desktop_spawn_app("/usr/bin/clipprefs", (arg && arg[0]) ? arg : ""); }
 void wb_app_aiwriter(const char *arg)  { wb_desktop_spawn_app("/sys/Apps/AiWriter/AiWriter", (arg && arg[0]) ? arg : ""); }
-void wb_app_amigabasic(const char *arg)    { wb_desktop_spawn_app("/sys/Apps/AmigaBasic/AmigaBasic", (arg && arg[0]) ? arg : ""); }
+void wb_app_amigabasic(const char *arg)    { wb_desktop_spawn_app("/sys/Development/AmigaBasic/AmigaBasic", (arg && arg[0]) ? arg : ""); }
 void wb_app_aisheet(const char *arg)       { wb_desktop_spawn_app("/sys/Apps/AiSheet/AiSheet", (arg && arg[0]) ? arg : ""); }
 void wb_app_aipage(const char *arg)        { wb_desktop_spawn_app("/sys/Apps/AiPage/AiPage", (arg && arg[0]) ? arg : ""); }
-void wb_app_abasic(const char *arg)        { wb_desktop_spawn_app("/sys/Apps/Ai-Basic/ABasiC", (arg && arg[0]) ? arg : ""); }
+void wb_app_abasic(const char *arg)        { wb_desktop_spawn_app("/sys/Development/Ai-Basic/ABasiC", (arg && arg[0]) ? arg : ""); }
 void wb_app_amigimp(const char *arg)       { wb_desktop_spawn_app("/sys/Apps/AmiGimp/AmiGimp", (arg && arg[0]) ? arg : ""); }
 
 int cmd_amigawebirc(const char *args)   { return exec_any_binary("/usr/bin/amigawebirc", (args && args[0]) ? args : ""); }
@@ -4671,10 +4671,10 @@ int cmd_aerion(const char *args)        { return exec_any_binary("/usr/bin/aerio
 int cmd_clipman(const char *args)       { return exec_any_binary("/usr/bin/clipman", (args && args[0]) ? args : ""); }
 int cmd_clipprefs(const char *args)     { return exec_any_binary("/usr/bin/clipprefs", (args && args[0]) ? args : ""); }
 int cmd_aiwriter(const char *args)  { return exec_any_binary("/sys/Apps/AiWriter/AiWriter", (args && args[0]) ? args : ""); }
-int cmd_amigabasic(const char *args)    { return exec_any_binary("/sys/Apps/AmigaBasic/AmigaBasic", (args && args[0]) ? args : ""); }
+int cmd_amigabasic(const char *args)    { return exec_any_binary("/sys/Development/AmigaBasic/AmigaBasic", (args && args[0]) ? args : ""); }
 int cmd_aisheet(const char *args)       { return exec_any_binary("/sys/Apps/AiSheet/AiSheet", (args && args[0]) ? args : ""); }
 int cmd_aipage(const char *args)        { return exec_any_binary("/sys/Apps/AiPage/AiPage", (args && args[0]) ? args : ""); }
-int cmd_abasic(const char *args)        { return exec_any_binary("/sys/Apps/Ai-Basic/ABasiC", (args && args[0]) ? args : ""); }
+int cmd_abasic(const char *args)        { return exec_any_binary("/sys/Development/Ai-Basic/ABasiC", (args && args[0]) ? args : ""); }
 int cmd_amigimp(const char *args)       { return exec_any_binary("/sys/Apps/AmiGimp/AmiGimp", (args && args[0]) ? args : ""); }
 int cmd_aixpacker(const char *args)     { return exec_any_binary("/usr/bin/AiXPacker", (args && args[0]) ? args : ""); }
 int cmd_lha_cli(const char *args)       { return exec_any_binary("/usr/bin/lha", (args && args[0]) ? args : ""); }

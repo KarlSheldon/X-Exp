@@ -37,8 +37,12 @@ void ab_sys_init(void)
     s_hold_ms = (henv && henv[0]) ? atoi(henv) : 0;
     s_elapsed = 0;
     s_printed_ready = 0;
-    if (access("examples", F_OK) != 0 && access("/sys/Apps/Ai-Basic/examples", F_OK) == 0) {
-        (void)chdir("/sys/Apps/Ai-Basic");
+    if (access("examples", F_OK) != 0) {
+        if (access("/sys/Development/Ai-Basic/examples", F_OK) == 0) {
+            (void)chdir("/sys/Development/Ai-Basic");
+        } else if (access("/sys/Apps/Ai-Basic/examples", F_OK) == 0) {
+            (void)chdir("/sys/Apps/Ai-Basic");
+        }
     }
 }
 

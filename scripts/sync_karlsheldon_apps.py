@@ -34,10 +34,10 @@ PRESERVE_RELPATHS = (
 
 APPS = [
     {"repo": "FinalWritter", "local_dir": "AiWriter", "owner": "KarlSheldon", "branch": "main", "binary": "AiWriter",     "folder": "SYS:Apps/AiWriter"},
-    {"repo": "AmigaBasic",   "owner": "KarlSheldon", "branch": "main", "binary": "AmigaBasic",   "folder": "SYS:Apps/AmigaBasic"},
+    {"repo": "AmigaBasic",   "owner": "KarlSheldon", "branch": "main", "binary": "AmigaBasic",   "folder": "SYS:Development/AmigaBasic"},
     {"repo": "AiSheet",      "owner": "KarlSheldon", "branch": "main", "binary": "AiSheet",      "folder": "SYS:Apps/AiSheet"},
     {"repo": "AiPage",       "owner": "KarlSheldon", "branch": "main", "binary": "AiPage",       "folder": "SYS:Apps/AiPage"},
-    {"repo": "Ai-Basic",     "owner": "KarlSheldon", "branch": "main", "binary": "ABasiC",       "folder": "SYS:Apps/Ai-Basic"},
+    {"repo": "Ai-Basic",     "owner": "KarlSheldon", "branch": "main", "binary": "ABasiC",       "folder": "SYS:Development/Ai-Basic"},
     {"repo": "AmiGimp",      "owner": "KarlSheldon", "branch": "main", "binary": "AmiGimp",      "folder": "SYS:Apps/AmiGimp"},
 ]
 

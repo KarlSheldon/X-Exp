@@ -35,6 +35,7 @@ const char *const g_disk_writable_fs_names[DISK_FS_WRITABLE_COUNT + 1] = {
 
 static const char *const g_sys_core_dirs[] = {
     "S", "C", "Libs", "Devs", "L", "Classes", "System", "Tools",
+    "Development", "Apps",
     "Utilities", "Prefs", "Fonts", "ENVARC", "WBStartup", "MUI",
     "REXX", "Rexxc", "Plugins", "Storage", "Locale", "Expansion",
     "bin", "etc", "tmp", "root", NULL
@@ -46,6 +47,7 @@ static const char *const g_sys_extra_dirs[] = {
 
 static const char *const g_upgrade_dirs[] = {
     "S", "C", "Libs", "Devs", "L", "Classes", "System", "Tools",
+    "Development", "Apps",
     "Utilities", "Prefs", "Fonts", "ENVARC", "WBStartup", "MUI",
     "REXX", "Rexxc", "Plugins", "Storage", "Locale", "Expansion",
     "NDK", "Demos", "Tests", "bin", "etc", "usr", NULL
@@ -85,6 +87,16 @@ static const char *const g_obsolete_settings[] = {
     "/S/Startup-Sequence.bak",
     "/Devs/Monitors/LegacyVGA",
     "/Devs/Monitors/LegacyVGA.info",
+    "/Tools/AiXDev",
+    "/Tools/AiXDev.info",
+    "/Tools/AiXAsm",
+    "/Tools/AiXAsm.info",
+    "/Tools/BP7IDE",
+    "/Tools/BP7IDE.info",
+    "/Tools/PyIDE",
+    "/Tools/PyIDE.info",
+    "/Tools/RustIDE",
+    "/Tools/RustIDE.info",
     NULL
 };
 
