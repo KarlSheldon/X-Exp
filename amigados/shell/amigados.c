@@ -1775,6 +1775,7 @@ extern int cmd_mesa3ddemo(const char *);
 extern int cmd_aixopus(const char *);
 extern int cmd_aerion(const char *);
 extern int cmd_clipman(const char *);
+extern int cmd_iconconv(const char *);
 extern int cmd_clipprefs(const char *);
 extern int cmd_aiwriter(const char *);
 extern int cmd_amigabasic(const char *);
@@ -1887,6 +1888,7 @@ static const struct { const char *name; int (*fn)(const char *); } g_cmd_disp[] 
     { "AIXOPUS", cmd_aixopus }, { "DOPUS", cmd_aixopus }, { "OPUS", cmd_aixopus }, { "FILEMANAGER", cmd_aixopus },
     { "AERION", cmd_aerion }, { "MAIL", cmd_aerion }, { "EMAIL", cmd_aerion },
     { "CLIPMAN", cmd_clipman }, { "CLIPMANAGER", cmd_clipman }, { "CLIP", cmd_clipman },
+    { "ICONCONV", cmd_iconconv }, { "ICONCONVERTER", cmd_iconconv },
     { "CLIPPREFS", cmd_clipprefs }, { "CLIPBOARDPREFS", cmd_clipprefs }, { "CLIPBOARD", cmd_clipprefs },
     { "AIWRITER", cmd_aiwriter }, { "AIWITER", cmd_aiwriter },
     { "AMIGABASIC", cmd_amigabasic },

@@ -422,6 +422,7 @@ if(BUILD_M68K_OS)
         workbench/desktop/workbench_desktop.c
         workbench/utilities/wb_utilities.c
         workbench/utilities/wb_tools.c
+        workbench/utilities/wb_iconedit.c
         workbench/utilities/wb_commodities.c
         workbench/utilities/wb_commodities_ext.c
         workbench/utilities/wb_scanner.c

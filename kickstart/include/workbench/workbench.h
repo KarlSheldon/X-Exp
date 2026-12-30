@@ -35,6 +35,75 @@ struct DrawerData {
     UWORD dd_ViewModes;
 };
 
+/* TrueColor & Expanded Icon Formats (icon.library v47.5) */
+#define ICON_MAX_DIM          256U
+
+#define ICON_FMT_PLANAR       0U
+#define ICON_FMT_MAGICWB      1U
+#define ICON_FMT_NEWICON      2U
+#define ICON_FMT_GLOWICON     3U
+#define ICON_FMT_OS4_ARGB     4U
+#define ICON_FMT_PNG          5U
+#define ICON_FMT_RAW_TRUECOLOR 6U
+
+#define ICONF_CUSTOM          0x0001U
+#define ICONF_HAS_ALPHA       0x0002U
+#define ICONF_BORDERLESS      0x0004U
+#define ICONF_COMPRESSED      0x0008U
+#define ICONF_DUAL_IMAGE      0x0010U
+
+#define ICON_SEL_GLOW         0
+#define ICON_SEL_INVERT       1
+#define ICON_SEL_EMBOSS       2
+#define ICON_SEL_DARKEN       3
+#define ICON_SEL_HALO         4
+
+#define IDFMT_BITMAPPED       0U
+#define IDFMT_PALETTEMAPPED   1U
+#define IDFMT_DIRECTMAPPED    2U
+
+#define ICONA_Dummy                    (TAG_USER + 0x9000U)
+#define ICONCTRLA_SetGlobalScreen      (ICONA_Dummy + 2U)
+#define ICONCTRLA_GetGlobalScreen      (ICONA_Dummy + 3U)
+#define ICONCTRLA_SetGlobalPrecision   (ICONA_Dummy + 4U)
+#define ICONCTRLA_GetGlobalPrecision   (ICONA_Dummy + 5U)
+#define ICONCTRLA_SetGlobalEmbossRect  (ICONA_Dummy + 6U)
+#define ICONCTRLA_GetGlobalEmbossRect  (ICONA_Dummy + 7U)
+#define ICONCTRLA_SetGlobalFrameless   (ICONA_Dummy + 8U)
+#define ICONCTRLA_GetGlobalFrameless   (ICONA_Dummy + 9U)
+#define ICONCTRLA_SetGlobalNewIcons    (ICONA_Dummy + 10U)
+#define ICONCTRLA_GetGlobalNewIcons    (ICONA_Dummy + 11U)
+#define ICONCTRLA_GetAspectRatio       (ICONA_Dummy + 37U)
+#define ICONCTRLA_GetWidth             (ICONA_Dummy + 39U)
+#define ICONCTRLA_GetHeight            (ICONA_Dummy + 41U)
+#define ICONCTRLA_IsPaletteMapped      (ICONA_Dummy + 42U)
+#define ICONCTRLA_GetScreen            (ICONA_Dummy + 43U)
+#define ICONCTRLA_HasRealImage2        (ICONA_Dummy + 44U)
+#define ICONGETA_GetDefaultType        (ICONA_Dummy + 45U)
+#define ICONGETA_FailIfUnavailable     (ICONA_Dummy + 47U)
+#define ICONGETA_IsDefaultIcon         (ICONA_Dummy + 49U)
+#define ICONCTRLA_SetGlobalMaxNameLen  (ICONA_Dummy + 67U)
+#define ICONCTRLA_GetGlobalMaxNameLen  (ICONA_Dummy + 68U)
+#define ICONCTRLA_SetGlobalColorIcon   (ICONA_Dummy + 77U)
+#define ICONCTRLA_GetGlobalColorIcon   (ICONA_Dummy + 78U)
+#define ICONCTRLA_IsNewIcon            (ICONA_Dummy + 79U)
+#define ICONCTRLA_IsNativeIcon         (ICONA_Dummy + 80U)
+#define ICONCTRLA_GetImageDataFormat   (ICONA_Dummy + 90U)
+#define ICONCTRLA_SetImageDataFormat   (ICONA_Dummy + 91U)
+#define ICONCTRLA_GetImageData1        (ICONA_Dummy + 92U)
+#define ICONCTRLA_SetImageData1        (ICONA_Dummy + 93U)
+#define ICONCTRLA_GetImageData2        (ICONA_Dummy + 94U)
+#define ICONCTRLA_SetImageData2        (ICONA_Dummy + 95U)
+#define ICONCTRLA_IsTrueColor          (ICONA_Dummy + 96U)
+#define ICONCTRLA_IsPNGIcon            (ICONA_Dummy + 97U)
+#define ICONCTRLA_IsGlowIcon           (ICONA_Dummy + 98U)
+#define ICONCTRLA_GetColorDepth        (ICONA_Dummy + 99U)
+#define ICONCTRLA_SetColorDepth        (ICONA_Dummy + 100U)
+#define ICONCTRLA_GetFormat            (ICONA_Dummy + 101U)
+#define ICONCTRLA_SetFormat            (ICONA_Dummy + 102U)
+#define ICONCTRLA_IsCustomIcon         (ICONA_Dummy + 103U)
+#define ICONCTRLA_SetCustomIcon        (ICONA_Dummy + 104U)
+
 struct DiskObject {
     UWORD do_Magic;
     UWORD do_Version;
@@ -54,6 +123,10 @@ struct DiskObject {
     ULONG *do_ARGBSelected;
     BOOL   do_HasGlow;
     int    do_ToolTypeCount;
+    /* v47.5 TrueColor & expanded format metadata (appended, ABI-safe) */
+    UBYTE  do_IconFormat;   /* ICON_FMT_* */
+    UBYTE  do_ColorDepth;   /* 1, 2, 3, 4, 8, 16, 24, 32 */
+    UWORD  do_IconFlags;    /* ICONF_* */
 };
 
 /* AppIcon / AppWindow / AppMenuItem */
@@ -147,6 +220,16 @@ BOOL AddFreeList(APTR freelist, APTR mem, ULONG size);
 struct DiskObject *icon_make_deficon_for_path(const char *path, BOOL is_dir, int wb_type);
 BOOL icon_write_info_buf(const struct DiskObject *dob, UBYTE **out_buf, ULONG *out_len);
 struct DiskObject *icon_read_info_buf(const UBYTE *buf, ULONG len);
+struct DiskObject *icon_get_disk_object_raw(const char *name);
+const char *icon_format_name(UBYTE fmt);
+ULONG *icon_resize_argb(const ULONG *src, UWORD sw, UWORD sh, UWORD dw, UWORD dh, BOOL bilinear);
+void icon_convert_depth(ULONG *px, UWORD w, UWORD h, UBYTE target_bpp, BOOL dither);
+ULONG *icon_generate_selected(const ULONG *nrm, UWORD w, UWORD h, int style);
+BOOL icon_encode_png_rgba(const ULONG *px, UWORD w, UWORD h, const UBYTE *icon_meta, ULONG icon_meta_len,
+                          const UBYTE *aixi_meta, ULONG aixi_meta_len, UBYTE **out_buf, ULONG *out_len);
+BOOL icon_import_from_datatype(const char *path, ULONG **out_argb, UWORD *out_w, UWORD *out_h, char *out_fmt, size_t fmt_cap);
+BOOL icon_apply_to_target(const char *target_path, const ULONG *nrm, const ULONG *sel, UWORD w, UWORD h,
+                          UBYTE fmt, UBYTE depth, UWORD flags, BOOL *out_preserved_meta);
 
 /* workbench.library API */
 void workbench_lib_init(void);

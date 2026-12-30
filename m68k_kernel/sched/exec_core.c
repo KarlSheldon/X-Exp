@@ -3532,7 +3532,7 @@ void kickstart_register_all_modules(void) {
     exec_register_library("keymap.library",            47, 1,  "keymap 47.1 (OS3.2)",    NULL, 120);
     exec_register_library("iffparse.library",          47, 1,  "iffparse 47.1 (OS3.2)",  NULL, 300);
     exec_register_library("diskfont.library",          47, 3,  "diskfont 47.3 (Bmp/CG/TTF/OTF)", NULL, 180);
-    exec_register_library("icon.library",              47, 4,  "icon 47.4 (OS3.2 Planar/Glow)", NULL, 240);
+    exec_register_library("icon.library",              47, 5,  "icon 47.5 (TrueColor/PNG/OS4/Glow/NewIcon/Planar)", NULL, 240);
     exec_register_library("version.library",           47, 3,  "version 47.3",           NULL, 60);
     exec_register_library("realtime.library",          47, 1,  "realtime 47.1 (OS3.2)",  NULL, 120);
     exec_register_library("translator.library",        47, 1,  "translator 47.1 (OS3.2)",NULL, 60);

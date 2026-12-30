@@ -554,6 +554,12 @@ BOOL iconset_apply_to_diskobject(struct DiskObject *dob, const char *path, BOOL 
     int role;
     ULONG *nrm, *sel;
     if (!dob) return FALSE;
+    if (!is_deficon && ((dob->do_IconFlags & ICONF_CUSTOM) ||
+                        dob->do_IconFormat == ICON_FMT_PNG ||
+                        dob->do_IconFormat == ICON_FMT_OS4_ARGB ||
+                        dob->do_IconFormat == ICON_FMT_NEWICON)) {
+        return FALSE;
+    }
     if (!is_deficon && !g_override) return FALSE;
     role = iconset_classify_role(path, (int)dob->do_Type);
     nrm = (ULONG *)wb_malloc((size_t)ICONSET_PX_COUNT * 4U);

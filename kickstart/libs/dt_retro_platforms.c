@@ -1,6 +1,7 @@
 #include "wb_port.h"
 #include "datatypes/datatypes.h"
 #include "libraries/iffparse.h"
+#include "workbench/workbench.h"
 
 #ifndef PFS3_FREESTANDING
 #ifdef _WIN32
@@ -306,10 +307,26 @@ int dt_decode_acbm(const UBYTE *d, ULONG len, dt_object_t *out) {
     return 0;
 }
 
-/* 2. Amiga DiskObject (.info) & GlowIcon (FORM ICON) */
+/* 2. Amiga DiskObject (.info), GlowIcon, OS4 ARGB, NewIcon, MagicWB & Dual-PNG */
 int dt_decode_amiga_icon(const UBYTE *d, ULONG len, dt_object_t *out) {
     if (!d || !out || len < 16) return -1;
-    /* OS 3.5+ GlowIcon FORM ICON */
+    {
+        extern struct DiskObject *icon_read_info_buf(const UBYTE *buf, ULONG len);
+        extern void FreeDiskObject(struct DiskObject *dob);
+        struct DiskObject *dob = icon_read_info_buf(d, len);
+        if (dob && dob->do_ARGBNormal && dob->do_ImgW && dob->do_ImgH) {
+            ULONG pxc = (ULONG)dob->do_ImgW * (ULONG)dob->do_ImgH;
+            ULONG *px = (ULONG *)wb_malloc((size_t)pxc * 4U);
+            if (px) {
+                wb_memcpy(px, dob->do_ARGBNormal, (size_t)pxc * 4U);
+                dr_set_pic(out, dob->do_ImgW, dob->do_ImgH, px);
+                FreeDiskObject(dob);
+                return 0;
+            }
+        }
+        if (dob) FreeDiskObject(dob);
+    }
+    /* OS 3.5+ GlowIcon FORM ICON fallback */
     if (r32be(d) == ID_FORM && r32be(d + 8) == MAKE_ID('I','C','O','N')) {
         ULONG w = 0, h = 0;
         ULONG pos = 12;

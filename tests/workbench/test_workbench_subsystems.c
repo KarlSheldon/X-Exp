@@ -384,6 +384,188 @@ int main(int argc, char **argv) {
     CHECK(dob2->do_DefaultTool && strcmp(dob2->do_DefaultTool, "SYS:MyTool") == 0, "icon DefaultTool roundtrip");
     free(ibuf); FreeDiskObject(dob); FreeDiskObject(dob2);
 
+    /* 4b. icon.library v47.5 TrueColor & Expanded Formats Suite */
+    {
+        const UWORD tw = 64, th = 64;
+        ULONG *n64 = (ULONG *)calloc((size_t)tw * th, 4);
+        ULONG *s64 = (ULONG *)calloc((size_t)tw * th, 4);
+        CHECK(n64 && s64, "icon v47.5 alloc 64x64");
+        for (UWORD y = 0; y < th; y++) {
+            for (UWORD x = 0; x < tw; x++) {
+                if (x < 4 || y < 4 || x >= tw - 4 || y >= th - 4) {
+                    n64[y * tw + x] = 0x00000000U; /* transparent border */
+                } else if (x < 32 && y < 32) {
+                    n64[y * tw + x] = 0x80FF4422U; /* semi-transparent ARGB alpha! */
+                } else {
+                    n64[y * tw + x] = 0xFF000000U | ((ULONG)(x * 4) << 16) | ((ULONG)(y * 4) << 8) | 0xAAU;
+                }
+                s64[y * tw + x] = (n64[y * tw + x] >> 24) ? 0xFFFFCC33U : 0x00000000U;
+            }
+        }
+        /* Dual-PNG TrueColor .info round-trip incl. ToolWindow, DrawerData, ToolTypes, alpha */
+        struct DiskObject *pd = icon_make_deficon_for_path("SYS:Tools/TrueColApp", FALSE, WBTOOL);
+        CHECK(pd != NULL, "icon v47.5 png base");
+        free(pd->do_ARGBNormal); free(pd->do_ARGBSelected);
+        pd->do_ARGBNormal = (ULONG *)malloc((size_t)tw * th * 4); memcpy(pd->do_ARGBNormal, n64, (size_t)tw * th * 4);
+        pd->do_ARGBSelected = (ULONG *)malloc((size_t)tw * th * 4); memcpy(pd->do_ARGBSelected, s64, (size_t)tw * th * 4);
+        pd->do_ImgW = tw; pd->do_ImgH = th;
+        pd->do_IconFormat = ICON_FMT_PNG; pd->do_ColorDepth = 32; pd->do_IconFlags = ICONF_CUSTOM | ICONF_HAS_ALPHA;
+        pd->do_StackSize = 65536; pd->do_CurrentX = 123; pd->do_CurrentY = 456;
+        pd->do_DefaultTool = (STRPTR)malloc(24); strcpy(pd->do_DefaultTool, "SYS:Tools/MyApp");
+        pd->do_ToolWindow = (STRPTR)malloc(24); strcpy(pd->do_ToolWindow, "CON:0/0/400/200");
+        pd->do_ToolTypes = (STRPTR *)calloc(3, sizeof(STRPTR));
+        pd->do_ToolTypes[0] = (STRPTR)malloc(16); strcpy(pd->do_ToolTypes[0], "DONOTWAIT");
+        pd->do_ToolTypes[1] = (STRPTR)malloc(24); strcpy(pd->do_ToolTypes[1], "PUBSCREEN=Workbench");
+        pd->do_ToolTypeCount = 2;
+
+        UBYTE *pbuf = NULL; ULONG plen = 0;
+        CHECK(icon_write_info_buf(pd, &pbuf, &plen) == TRUE && plen > 40 &&
+              pbuf[0] == 137 && pbuf[1] == 'P' && pbuf[2] == 'N' && pbuf[3] == 'G', "icon v47.5 Dual-PNG encode");
+        struct DiskObject *pr = icon_read_info_buf(pbuf, plen);
+        CHECK(pr && pr->do_IconFormat == ICON_FMT_PNG && pr->do_ImgW == 64 && pr->do_ImgH == 64 &&
+              pr->do_ColorDepth == 32 && (pr->do_IconFlags & ICONF_CUSTOM) &&
+              pr->do_StackSize == 65536 && pr->do_CurrentX == 123 && pr->do_CurrentY == 456 &&
+              pr->do_DefaultTool && strcmp(pr->do_DefaultTool, "SYS:Tools/MyApp") == 0 &&
+              pr->do_ToolWindow && strcmp(pr->do_ToolWindow, "CON:0/0/400/200") == 0 &&
+              pr->do_ToolTypeCount == 2 &&
+              pr->do_ARGBNormal[10 * tw + 10] == 0x80FF4422U &&
+              pr->do_ARGBNormal[0] == 0x00000000U &&
+              pr->do_ARGBSelected[10 * tw + 10] == 0xFFFFCC33U,
+              "icon v47.5 Dual-PNG exact ARGB+alpha+meta roundtrip");
+
+        /* IconControlA new tags */
+        ULONG tc = 0, pngf = 0, fmtv = 0, bppv = 0, idfmt = 0, custv = 0;
+        struct TagItem ic_t[] = {
+            { ICONCTRLA_IsTrueColor, (IPTR)&tc },
+            { ICONCTRLA_IsPNGIcon, (IPTR)&pngf },
+            { ICONCTRLA_GetFormat, (IPTR)&fmtv },
+            { ICONCTRLA_GetColorDepth, (IPTR)&bppv },
+            { ICONCTRLA_GetImageDataFormat, (IPTR)&idfmt },
+            { ICONCTRLA_IsCustomIcon, (IPTR)&custv },
+            { TAG_DONE, 0 }
+        };
+        CHECK(IconControlA(pr, ic_t) && tc == 1 && pngf == 1 && fmtv == ICON_FMT_PNG &&
+              bppv == 32 && idfmt == IDFMT_DIRECTMAPPED && custv == 1, "icon v47.5 IconControlA tags");
+        free(pbuf); FreeDiskObject(pr);
+
+        /* OS4 Zlib-compressed FORM ICON ARGB round-trip (must be smaller than raw 32KB) */
+        pd->do_IconFormat = ICON_FMT_OS4_ARGB;
+        UBYTE *obuf = NULL; ULONG olen = 0;
+        CHECK(icon_write_info_buf(pd, &obuf, &olen) == TRUE && olen < 16384, "icon v47.5 OS4 zlib compress");
+        struct DiskObject *or2 = icon_read_info_buf(obuf, olen);
+        CHECK(or2 && or2->do_IconFormat == ICON_FMT_OS4_ARGB && or2->do_ImgW == 64 &&
+              or2->do_ARGBNormal[10 * tw + 10] == 0x80FF4422U &&
+              or2->do_ARGBSelected[10 * tw + 10] == 0xFFFFCC33U &&
+              or2->do_StackSize == 65536, "icon v47.5 OS4 zlib roundtrip");
+        free(obuf); FreeDiskObject(or2);
+
+        /* GlowIcons FORM ICON IMAG (256-col palette-mapped) round-trip */
+        pd->do_IconFormat = ICON_FMT_GLOWICON;
+        UBYTE *gbuf = NULL; ULONG glen = 0;
+        CHECK(icon_write_info_buf(pd, &gbuf, &glen) == TRUE, "icon v47.5 GlowIcon IMAG encode");
+        struct DiskObject *gr = icon_read_info_buf(gbuf, glen);
+        CHECK(gr && gr->do_IconFormat == ICON_FMT_GLOWICON && gr->do_ImgW == 64 &&
+              gr->do_ARGBNormal[0] == 0x00000000U && (gr->do_ARGBNormal[10 * tw + 10] >> 24) == 0xFFU,
+              "icon v47.5 GlowIcon IMAG roundtrip");
+        free(gbuf); FreeDiskObject(gr);
+
+        /* NewIcons IM1=/IM2= round-trip preserving user tooltypes */
+        pd->do_IconFormat = ICON_FMT_NEWICON;
+        pd->do_ImgW = 32; pd->do_ImgH = 32;
+        free(pd->do_ARGBNormal); free(pd->do_ARGBSelected);
+        pd->do_ARGBNormal = icon_resize_argb(n64, tw, th, 32, 32, TRUE);
+        pd->do_ARGBSelected = icon_resize_argb(s64, tw, th, 32, 32, FALSE);
+        UBYTE *nbuf = NULL; ULONG nlen = 0;
+        CHECK(icon_write_info_buf(pd, &nbuf, &nlen) == TRUE, "icon v47.5 NewIcon encode");
+        struct DiskObject *nr = icon_read_info_buf(nbuf, nlen);
+        CHECK(nr && nr->do_IconFormat == ICON_FMT_NEWICON && nr->do_ImgW == 32 &&
+              FindToolType(nr->do_ToolTypes, "DONOTWAIT") != NULL &&
+              FindToolType(nr->do_ToolTypes, "PUBSCREEN") != NULL,
+              "icon v47.5 NewIcon roundtrip preserves tooltypes");
+        free(nbuf); FreeDiskObject(nr);
+
+        /* MagicWB (3bpp) & Planar (4bpp) preserving ICONF_CUSTOM via do_Pad */
+        pd->do_IconFormat = ICON_FMT_MAGICWB; pd->do_ColorDepth = 3;
+        UBYTE *mbuf = NULL; ULONG mlen = 0;
+        CHECK(icon_write_info_buf(pd, &mbuf, &mlen) == TRUE, "icon v47.5 MagicWB encode");
+        struct DiskObject *mr = icon_read_info_buf(mbuf, mlen);
+        CHECK(mr && mr->do_IconFormat == ICON_FMT_PLANAR && (mr->do_IconFlags & ICONF_CUSTOM),
+              "icon v47.5 MagicWB custom flag persisted");
+        free(mbuf); FreeDiskObject(mr);
+        FreeDiskObject(pd);
+
+        /* Resize (bilinear & nearest up to 256) + Color Depth conversion w/ Floyd-Steinberg dither */
+        ULONG *r256 = icon_resize_argb(n64, tw, th, 256, 256, TRUE);
+        CHECK(r256 != NULL, "icon v47.5 resize 256x256 bilinear");
+        free(r256);
+        ULONG *dtest = (ULONG *)malloc((size_t)tw * th * 4);
+        static const UBYTE depths[] = { 24, 16, 8, 4, 3, 2, 1 };
+        for (int di = 0; di < 7; di++) {
+            memcpy(dtest, n64, (size_t)tw * th * 4);
+            icon_convert_depth(dtest, tw, th, depths[di], (di & 1) ? TRUE : FALSE);
+            CHECK(dtest[0] == 0x00000000U, "icon v47.5 depth keeps transparency");
+        }
+        free(dtest);
+
+        /* DataTypes import (real asset from wb_assets or temp PNG) */
+        char tmp_png[] = "/tmp/test_icon_import.png";
+        UBYTE *ep = NULL; ULONG el = 0;
+        CHECK(icon_encode_png_rgba(n64, tw, th, NULL, 0, NULL, 0, &ep, &el) == TRUE, "icon v47.5 encode temp PNG");
+        FILE *fp = fopen(tmp_png, "wb");
+        if (fp) { fwrite(ep, 1, el, fp); fclose(fp); }
+        free(ep);
+        ULONG *imp = NULL; UWORD iw = 0, ih = 0; char dfmt[32];
+        CHECK(icon_import_from_datatype(tmp_png, &imp, &iw, &ih, dfmt, sizeof(dfmt)) == TRUE &&
+              imp && iw == 64 && ih == 64 && imp[10 * 64 + 10] == 0x80FF4422U,
+              "icon v47.5 DataTypes import PNG alpha");
+        if (imp) free(imp);
+        remove(tmp_png);
+
+        /* Metadata-preserving apply (existing .info AND new .info without clobber by iconset) */
+        const char *meta_target = "/tmp/test_icon_meta_app";
+        const char *meta_info   = "/tmp/test_icon_meta_app.info";
+        remove(meta_info);
+        struct DiskObject *orig = icon_make_deficon_for_path(meta_target, FALSE, WBTOOL);
+        orig->do_StackSize = 98304; orig->do_CurrentX = 77; orig->do_CurrentY = 88;
+        orig->do_DefaultTool = (STRPTR)malloc(24); strcpy(orig->do_DefaultTool, "SYS:Tools/OrigTool");
+        orig->do_ToolWindow = (STRPTR)malloc(24); strcpy(orig->do_ToolWindow, "CON:1/2/300/100");
+        orig->do_ToolTypes = (STRPTR *)calloc(3, sizeof(STRPTR));
+        orig->do_ToolTypes[0] = (STRPTR)malloc(20); strcpy(orig->do_ToolTypes[0], "KEY=VAL123");
+        orig->do_ToolTypes[1] = (STRPTR)malloc(20); strcpy(orig->do_ToolTypes[1], "DONOTWAIT");
+        orig->do_ToolTypeCount = 2;
+        CHECK(PutDiskObject(meta_target, orig) == TRUE, "icon v47.5 write orig .info");
+        FreeDiskObject(orig);
+
+        BOOL preserved = FALSE;
+        CHECK(icon_apply_to_target(meta_target, n64, s64, tw, th, ICON_FMT_PNG, 32, ICONF_CUSTOM, &preserved) == TRUE &&
+              preserved == TRUE, "icon v47.5 apply preserves existing .info");
+        struct DiskObject *after = GetDiskObject(meta_target);
+        CHECK(after && after->do_IconFormat == ICON_FMT_PNG && after->do_ImgW == 64 && after->do_ImgH == 64 &&
+              (after->do_IconFlags & ICONF_CUSTOM) &&
+              after->do_ARGBNormal[10 * tw + 10] == 0x80FF4422U &&
+              after->do_StackSize == 98304 && after->do_CurrentX == 77 && after->do_CurrentY == 88 &&
+              after->do_DefaultTool && strcmp(after->do_DefaultTool, "SYS:Tools/OrigTool") == 0 &&
+              after->do_ToolWindow && strcmp(after->do_ToolWindow, "CON:1/2/300/100") == 0 &&
+              FindToolType(after->do_ToolTypes, "KEY") != NULL &&
+              strcmp(FindToolType(after->do_ToolTypes, "KEY"), "VAL123") == 0,
+              "icon v47.5 GetDiskObject keeps custom PNG & all .info settings");
+        FreeDiskObject(after);
+        remove(meta_info);
+
+        /* Apply to path with NO prior .info */
+        BOOL pres2 = TRUE;
+        CHECK(icon_apply_to_target(meta_target, n64, s64, tw, th, ICON_FMT_OS4_ARGB, 32, ICONF_CUSTOM, &pres2) == TRUE &&
+              pres2 == FALSE, "icon v47.5 apply creates new .info");
+        struct DiskObject *fresh = GetDiskObject(meta_target);
+        CHECK(fresh && fresh->do_IconFormat == ICON_FMT_OS4_ARGB && fresh->do_ImgW == 64,
+              "icon v47.5 reload new OS4 .info");
+        FreeDiskObject(fresh);
+        remove(meta_info);
+
+        free(n64); free(s64);
+    }
+
+
     /* 5. Comprehensive Audit: ALL Font Engines, APIs & Formats rendered onto showcase BitMap! */
     struct BitMap *bm = AllocBitMap(720, 420, 32, BMF_CLEAR, NULL);
     struct RastPort rp; InitRastPort(&rp); rp.BitMap = bm;

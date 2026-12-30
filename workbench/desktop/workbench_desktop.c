@@ -1234,7 +1234,11 @@ static void drawer_scan(drawer_win_t *dw) {
         }
         it->wb_type = it->dob->do_Type;
         it->x = (WORD)gx; it->y = (WORD)gy;
-        gx += col_w;
+        int iw = it->dob->do_ImgW ? it->dob->do_ImgW : 40;
+        int ih = it->dob->do_ImgH ? it->dob->do_ImgH : 36;
+        int cw_step = (iw + 32 > col_w) ? (iw + 32) : col_w;
+        if (ih + 30 > row_h) row_h = ih + 30;
+        gx += cw_step;
         if (gx + col_w > max_w) { gx = 16; gy += row_h; }
     }
     wb_free(ents);
@@ -1243,8 +1247,10 @@ static void drawer_scan(drawer_win_t *dw) {
         int cw = 0, ch = 0;
         if (dw->view_mode == 0) {
             for (int i = 0; i < dw->item_cnt; i++) {
-                int rx = dw->items[i].x + 80;
-                int ry = dw->items[i].y + 66;
+                int iw = (dw->items[i].dob && dw->items[i].dob->do_ImgW) ? dw->items[i].dob->do_ImgW : 40;
+                int ih = (dw->items[i].dob && dw->items[i].dob->do_ImgH) ? dw->items[i].dob->do_ImgH : 36;
+                int rx = dw->items[i].x + iw + 40;
+                int ry = dw->items[i].y + ih + 30;
                 if (rx > cw) cw = rx;
                 if (ry > ch) ch = ry;
             }
@@ -1265,8 +1271,10 @@ static void drawer_update_scroll(drawer_win_t *dw) {
     int cw = 0, ch = 0;
     if (dw->view_mode == 0) {
         for (int i = 0; i < dw->item_cnt; i++) {
-            int rx = dw->items[i].x + 80;
-            int ry = dw->items[i].y + 66;
+            int iw = (dw->items[i].dob && dw->items[i].dob->do_ImgW) ? dw->items[i].dob->do_ImgW : 40;
+            int ih = (dw->items[i].dob && dw->items[i].dob->do_ImgH) ? dw->items[i].dob->do_ImgH : 36;
+            int rx = dw->items[i].x + iw + 40;
+            int ry = dw->items[i].y + ih + 30;
             if (rx > cw) cw = rx;
             if (ry > ch) ch = ry;
         }
@@ -1676,14 +1684,27 @@ static void info_draw(struct Window *w, struct RastPort *rp) {
     gfx_fill_rect_argb(rp, 14, 10, 56, 52, 0xFF999999U);
     gfx_draw_bevel(rp, 14, 10, 56, 52, TRUE, 0xFFFFFFFFU, 0xFF000000U);
     ULONG *px = is->sel_preview ? is->dob->do_ARGBSelected : is->dob->do_ARGBNormal;
-    if (px) gfx_blit_argb_alpha(rp, 22, 18, is->dob->do_ImgW, is->dob->do_ImgH, px, is->dob->do_ImgW);
-    char b[96];
+    int iw = is->dob->do_ImgW ? is->dob->do_ImgW : 40;
+    int ih = is->dob->do_ImgH ? is->dob->do_ImgH : 36;
+    if (px) {
+        if (iw > 48 || ih > 44) {
+            int dw = 48, dh = (ih * 48) / iw;
+            if (dh > 44) { dh = 44; dw = (iw * 44) / ih; }
+            if (dw < 1) dw = 1;
+            if (dh < 1) dh = 1;
+            gfx_blit_argb_scaled(rp, 18 + (48 - dw) / 2, 14 + (44 - dh) / 2, dw, dh, px, iw, ih);
+        } else {
+            gfx_blit_argb_alpha(rp, 18 + (48 - iw) / 2, 14 + (44 - ih) / 2, iw, ih, px, iw);
+        }
+    }
+    char b[112];
     const char *tn = (is->dob->do_Type == WBDISK) ? "Disk" : (is->dob->do_Type == WBDRAWER) ? "Drawer" :
                      (is->dob->do_Type == WBTOOL) ? "Tool" : (is->dob->do_Type == WBGARBAGE) ? "Trashcan" : "Project";
-    wb_snprintf(b, sizeof(b), "Type: %s (%s)", tn, is->dob->do_HasGlow ? "GlowIcon ARGB" : "Planar");
-    gfx_draw_text_argb(rp, 84, 24, b, -1, 0xFF000000U, 0, FALSE);
+    int bpp = is->dob->do_ColorDepth ? (int)is->dob->do_ColorDepth : (is->dob->do_HasGlow ? 32 : 3);
+    wb_snprintf(b, sizeof(b), "Type: %s (%s, %db, %dx%d)", tn, icon_format_name(is->dob->do_IconFormat), bpp, iw, ih);
+    gfx_draw_text_argb(rp, 80, 24, b, -1, 0xFF000000U, 0, FALSE);
     wb_snprintf(b, sizeof(b), "Path: %s", is->path);
-    gfx_draw_text_argb(rp, 84, 42, b, -1, 0xFF000000U, 0, FALSE);
+    gfx_draw_text_argb(rp, 80, 42, b, -1, 0xFF000000U, 0, FALSE);
     gfx_draw_text_argb(rp, 14, 148, "Tool Types:", -1, 0xFF000000U, 0, FALSE);
     gfx_fill_rect_argb(rp, 14, 154, 348, 56, 0xFFFFFFFFU);
     gfx_draw_bevel(rp, 14, 154, 348, 56, TRUE, 0xFFFFFFFFU, 0xFF000000U);
@@ -1719,6 +1740,10 @@ static void info_ev(struct Window *w, struct IntuiMessage *m) {
             wb_desktop_set_status("Saved icon information (.info).");
             is->done = TRUE;
         } else if (g->GadgetID == 2) is->done = TRUE;
+        else if (g->GadgetID == 3) {
+            wb_app_iconedit(is->path);
+            is->done = TRUE;
+        }
     }
 }
 static void open_icon_info_dialog(const char *path) {
@@ -1735,6 +1760,8 @@ static void open_icon_info_dialog(const char *path) {
     g = is.g_tool = CreateGadgetA(STRING_KIND, g, &ngdt, dtt);
     struct NewGadget ngsv = { 16, 240, 90, 22, (STRPTR)"Save", NULL, 1, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &ngsv, NULL);
+    struct NewGadget nged = { 134, 240, 112, 22, (STRPTR)"Edit Icon...", NULL, 3, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &nged, NULL);
     struct NewGadget ngcn = { 274, 240, 90, 22, (STRPTR)"Cancel", NULL, 2, 0, NULL, NULL };
     CreateGadgetA(BUTTON_KIND, g, &ngcn, NULL);
     struct TagItem wt[] = {
@@ -1790,7 +1817,9 @@ static void drawer_event(struct Window *w, struct IntuiMessage *m) {
         for (int i = 0; i < dw->item_cnt; i++) {
             drawer_item_t *it = &dw->items[i];
             if (dw->view_mode == 0) {
-                if (lx >= it->x - 8 && lx < it->x + 56 && ly >= it->y - 2 && ly < it->y + 54) { hit = i; break; }
+                int iw = (it->dob && it->dob->do_ImgW) ? it->dob->do_ImgW : 40;
+                int ih = (it->dob && it->dob->do_ImgH) ? it->dob->do_ImgH : 36;
+                if (lx >= it->x - 8 && lx < it->x + iw + 12 && ly >= it->y - 4 && ly < it->y + ih + 20) { hit = i; break; }
             } else {
                 LONG iy = 4 + i * 16;
                 if (ly >= iy && ly < iy + 16) { hit = i; break; }
@@ -1929,7 +1958,9 @@ static void desktop_click(LONG mx, LONG my, UWORD btn, BOOL dbl, UWORD qual) {
     int hit = -1;
     for (int i = 0; i < g_desk_cnt; i++) {
         desk_icon_t *di = &g_desk_icons[i];
-        if (mx >= di->x - 8 && mx < di->x + 52 && my >= di->y && my < di->y + 54) { hit = i; break; }
+        int iw = (di->dob && di->dob->do_ImgW) ? di->dob->do_ImgW : 40;
+        int ih = (di->dob && di->dob->do_ImgH) ? di->dob->do_ImgH : 36;
+        if (mx >= di->x - 8 && mx < di->x + iw + 12 && my >= di->y - 4 && my < di->y + ih + 20) { hit = i; break; }
     }
     for (int i = 0; i < g_desk_cnt; i++) g_desk_icons[i].selected = (i == hit);
     if (hit >= 0) {
@@ -2267,6 +2298,7 @@ static void wb_menu_populate_defaults(void) {
     wbm_add_ent(0, "ResetWB", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "resetwb");
     wbm_add_ent(0, "Themes Prefs...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "prefs_themes");
     wbm_add_ent(0, "IconSets Prefs...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "prefs_iconsets");
+    wbm_add_ent(0, "IconEdit / Converter...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "iconedit");
     wbm_add_ent(0, "Menu Prefs...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "prefs_menu");
     wbm_add_ent(0, "Workbench Menu Editor...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "wbmenuprefs");
     wbm_add_ent(0, "USB Prefs...", 0, WBM_KIND_ACTION, 0, WBM_ACT_BUILTIN, "prefs_usb");
@@ -3017,6 +3049,7 @@ static void wbm_exec_builtin(const char *t, struct Window *aw, drawer_win_t *dw)
     if (wb_strcmp(t, "amigapdf") == 0) { wb_app_amigapdf(NULL); return; }
     if (wb_strcmp(t, "prefs_themes") == 0) { wb_app_prefs_themes(); return; }
     if (wb_strcmp(t, "prefs_iconsets") == 0) { wb_app_prefs_iconsets(); return; }
+    if (wb_strcmp(t, "iconedit") == 0) { wb_app_iconedit(NULL); return; }
     if (wb_strcmp(t, "prefs_menu") == 0) { wb_app_prefs_menu(); return; }
     if (wb_strcmp(t, "wbmenuprefs") == 0) { wb_app_wbmenuprefs(NULL); return; }
     if (wb_strcmp(t, "prefs_usb") == 0) { wb_app_prefs_usb(); return; }
