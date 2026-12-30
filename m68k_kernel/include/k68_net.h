@@ -222,6 +222,65 @@ uintptr_t bsd_gai_strerror(int errnum);
 int       bsd_getnameinfo(const void *sa, uint32_t salen, char *host, uint32_t hostlen, char *serv, uint32_t servlen, uint32_t flags);
 
 
+/* Guest Wi-Fi discovery, auto-negotiation & WPA1/WPA2 control (via KPV_WIFI_BASE) */
+#define K68_WIFI_SEC_AUTO      0
+#define K68_WIFI_SEC_WPA2_PSK  1
+#define K68_WIFI_SEC_WPA1_PSK  2
+#define K68_WIFI_SEC_WPA_MIXED 3
+#define K68_WIFI_SEC_OPEN      4
+
+typedef struct {
+    char     ssid[33];
+    char     bssid[20];
+    uint8_t  channel;
+    int8_t   rssi_dbm;
+    uint8_t  quality_pct;
+    bool     hidden;
+    bool     has_wpa1;
+    bool     has_wpa2;
+    bool     has_wep;
+    bool     has_wpa3;
+    uint8_t  best_proto;
+    uint8_t  pairwise;
+    uint8_t  group;
+    char     sec_label[20];
+} k68_wifi_ap_t;
+
+typedef struct {
+    int      dev_count;
+    int      dev_idx;
+    int      bus;
+    int      state;
+    bool     present;
+    bool     fw_loaded;
+    bool     rfkill_hw;
+    bool     radio_ready;
+    bool     connected;
+    uint32_t fw_size;
+    uint32_t fw_tlvs;
+    uint8_t  channel;
+    int8_t   rssi_dbm;
+    uint8_t  quality_pct;
+    uint8_t  proto;
+    uint8_t  pairwise;
+    uint8_t  group;
+    int      ap_count;
+    int      last_err;
+    char     name[64];
+    char     hwid[64];
+    char     fw_name[64];
+    char     ssid[33];
+    char     bssid[20];
+    char     msg[96];
+} k68_wifi_status_t;
+
+int k68_wifi_get_status(int dev_idx, k68_wifi_status_t *out);
+int k68_wifi_load_firmware_from_sys(int dev_idx, const char *fw_name);
+int k68_wifi_scan(int dev_idx);
+int k68_wifi_get_ap(int ap_idx, k68_wifi_ap_t *out);
+int k68_wifi_connect(int dev_idx, const char *ssid, const char *psk, int sec_mode);
+int k68_wifi_disconnect(int dev_idx);
+
 /* AmigaDOS networking CLI commands */
 int cmd_ifconfig(const char *args);
 int cmd_ping(const char *args);
@@ -230,6 +289,7 @@ int cmd_wget(const char *args);
 int cmd_curl(const char *args);
 int cmd_nslookup(const char *args);
 int cmd_httpserve(const char *args);
+int cmd_wifi(const char *args);
 
 /* Host unit-test loopback frame injection hook (unused on bare-metal) */
 #ifndef K68_NET_NO_TEST_HOOKS

@@ -46,8 +46,92 @@ typedef enum {
     WIFI_STATE_FW_LOADED,      /* Firmware verified & loaded */
     WIFI_STATE_READY,          /* Ready to scan/associate */
     WIFI_STATE_ASSOCIATED,
-    WIFI_STATE_CONNECTED       /* WPA1/WPA2 4-way handshake complete */
+    WIFI_STATE_CONNECTED,      /* WPA1/WPA2 4-way handshake complete */
+    WIFI_STATE_FAILED          /* Authentication / MIC / association failed */
 } wifi_state_t;
+
+#define WIFI_MAX_APS       16U
+
+typedef enum {
+    WIFI_SEC_AUTO = 0,         /* Auto-discover from AP beacon RSN/WPA1 IEs */
+    WIFI_SEC_WPA2_PSK = 1,     /* Force WPA2-PSK (CCMP/TKIP) */
+    WIFI_SEC_WPA1_PSK = 2,     /* Force WPA1-PSK (TKIP/CCMP) */
+    WIFI_SEC_WPA_MIXED = 3,    /* Prefer WPA2-PSK, fallback to WPA1-PSK */
+    WIFI_SEC_OPEN = 4          /* Open (unencrypted) */
+} wifi_sec_mode_t;
+
+typedef enum {
+    WIFI_ERR_OK = 0,
+    WIFI_ERR_NO_ADAPTER = -1,
+    WIFI_ERR_NEEDS_FIRMWARE = -2,
+    WIFI_ERR_RFKILL = -3,
+    WIFI_ERR_BAD_PSK = -4,
+    WIFI_ERR_AP_NOT_FOUND = -5,
+    WIFI_ERR_SEC_MISMATCH = -6,
+    WIFI_ERR_AUTH_FAILED = -7,
+    WIFI_ERR_UNSUPPORTED_HW = -8,
+    WIFI_ERR_BAD_ARG = -9
+} wifi_conn_err_t;
+
+typedef struct {
+    char         ssid[33];
+    uint8_t      bssid[6];
+    uint8_t      channel;
+    int8_t       rssi_dbm;
+    uint8_t      quality_pct;
+    bool         hidden;
+    bool         has_wpa1;
+    bool         has_wpa2;
+    bool         has_wep;
+    bool         has_wpa3;
+    wpa_proto_t  best_proto;
+    wpa_cipher_t pairwise;
+    wpa_cipher_t group;
+    uint16_t     beacon_caps;
+    char         sec_label[20];
+} wifi_ap_t;
+
+typedef struct {
+    int               dev_count;
+    int               dev_idx;
+    wifi_bus_t        bus;
+    wifi_state_t      state;
+    bool              present;
+    bool              fw_loaded;
+    bool              rfkill_hw;
+    bool              hw_radio_ready;
+    bool              connected;
+    uint32_t          fw_size;
+    uint32_t          fw_tlv_count;
+    uint32_t          caps;
+    char              name[64];
+    char              hwid[64];
+    char              fw_name[64];
+    char              ssid[33];
+    uint8_t           bssid[6];
+    uint8_t           channel;
+    int8_t            rssi_dbm;
+    uint8_t           quality_pct;
+    wpa_proto_t       active_proto;
+    wpa_cipher_t      active_pairwise;
+    wpa_cipher_t      active_group;
+    int               ap_count;
+    int               last_err;
+    char              last_msg[96];
+} wifi_status_t;
+
+/* Optional radio transport hooks for real PCIe/USB drivers or host loopback tests. */
+typedef struct {
+    void *ctx;
+    int  (*scan)(void *ctx);
+    int  (*assoc)(void *ctx, const wifi_ap_t *ap, const uint8_t spa[6],
+                  const uint8_t *rsn_or_wpa_ie, size_t ie_len,
+                  uint8_t out_snonce[WPA2_NONCE_LEN]);
+    int  (*exchange_eapol)(void *ctx, const uint8_t *tx, size_t tx_len,
+                           uint8_t *rx, size_t rx_cap, size_t *rx_len);
+    int  (*set_keys)(void *ctx, const wpa2_ctx_t *wpa);
+    void (*disconnect)(void *ctx);
+} wifi_hw_ops_t;
 
 /* Capability flags */
 #define WIFI_CAP_WPA1_TKIP   (1U << 0)
@@ -114,8 +198,19 @@ typedef struct {
     uint32_t          fw_fnv32;
     uint32_t          fw_tlv_count;
     char              ssid[33];
+    uint8_t           bssid[6];
+    uint8_t           channel;
+    int8_t            rssi_dbm;
+    uint8_t           quality_pct;
+    uint8_t           mac[6];
     wpa_proto_t       active_proto;
+    wpa_cipher_t      active_pairwise;
+    wpa_cipher_t      active_group;
     wpa2_ctx_t        wpa;
+    wifi_hw_ops_t     hw_ops;
+    bool              has_hw_ops;
+    int               last_err;
+    char              last_msg[96];
 } wifi_dev_t;
 
 /* Hardware lookup & ID formatting (pure C11, host-testable) */
@@ -138,7 +233,7 @@ int wifi_iwl_probe_mmio(wifi_dev_t *dev, wifi_mmio_rd32_fn rd32, wifi_mmio_wr32_
 /* Firmware validation & loader (validates Intel TLV ucode or generic vendor firmware) */
 int wifi_load_firmware(int idx, const uint8_t *blob, size_t len);
 
-/* Registry & Supplicant binding */
+/* Registry, scan discovery, auto-negotiation & connection manager */
 void wifi_registry_reset(void);
 int  wifi_register_pci_info(uint8_t pbus, uint8_t pdev, uint8_t pfunc,
                             uint16_t vid, uint16_t did,
@@ -147,6 +242,20 @@ int  wifi_register_pci_info(uint8_t pbus, uint8_t pdev, uint8_t pfunc,
                             uint64_t bar0_phys);
 int  wifi_notify_usb_dev(uint16_t vid, uint16_t pid,
                          uint8_t iface_class, uint8_t iface_sub, uint8_t iface_proto);
+int  wifi_register_hw_ops(int idx, const wifi_hw_ops_t *ops);
+
+void wifi_scan_clear(void);
+int  wifi_ingest_beacon(const uint8_t bssid[6], int8_t rssi_dbm, uint16_t cap_info,
+                        const uint8_t *ies, size_t ies_len);
+int  wifi_scan_start(int idx);
+int  wifi_scan_count(void);
+const wifi_ap_t *wifi_scan_get(int ap_idx);
+int  wifi_find_ap_by_ssid(const char *ssid);
+int  wifi_auto_negotiate(const wifi_ap_t *ap, wifi_sec_mode_t req_mode,
+                         wpa_proto_t *out_proto, wpa_cipher_t *out_pw, wpa_cipher_t *out_grp);
+int  wifi_connect(int idx, const char *ssid, const char *passphrase, wifi_sec_mode_t sec_mode);
+int  wifi_disconnect(int idx);
+int  wifi_get_status(int idx, wifi_status_t *out);
 
 int  wifi_configure_psk(int idx, const char *ssid, const char *passphrase,
                         wpa_proto_t proto, wpa_cipher_t pairwise, wpa_cipher_t group,

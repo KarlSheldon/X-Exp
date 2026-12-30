@@ -401,10 +401,463 @@ int wifi_load_firmware(int idx, const uint8_t *blob, size_t len) {
     return 0;
 }
 
+static wifi_ap_t  g_wifi_aps[WIFI_MAX_APS];
+static int        g_wifi_ap_count = 0;
+static int        g_wifi_last_err = WIFI_ERR_OK;
+static char       g_wifi_last_msg[96] = "Wi-Fi ready (no scan run yet).";
+
+static uint8_t w_rssi_to_pct(int8_t dbm) {
+    if (dbm >= -50) return 100U;
+    if (dbm <= -100) return 0U;
+    return (uint8_t)(2 * (dbm + 100));
+}
+
+static bool w_memeq6(const uint8_t a[6], const uint8_t b[6]) {
+    for (int i = 0; i < 6; i++) if (a[i] != b[i]) return false;
+    return true;
+}
+
+static void w_set_msg(wifi_dev_t *d, int err, const char *msg) {
+    g_wifi_last_err = err;
+    WIFI_STRCPY_SAFE(g_wifi_last_msg, msg ? msg : "", sizeof(g_wifi_last_msg));
+    if (d) {
+        d->last_err = err;
+        WIFI_STRCPY_SAFE(d->last_msg, msg ? msg : "", sizeof(d->last_msg));
+    }
+}
+
+static void w_format_sec_label(wifi_ap_t *ap) {
+    if (ap->has_wpa2 && ap->has_wpa1) {
+        WIFI_STRCPY_SAFE(ap->sec_label, "WPA/WPA2", sizeof(ap->sec_label));
+    } else if (ap->has_wpa2 && ap->has_wpa3) {
+        WIFI_STRCPY_SAFE(ap->sec_label, "WPA2/WPA3", sizeof(ap->sec_label));
+    } else if (ap->has_wpa2) {
+        WIFI_STRCPY_SAFE(ap->sec_label,
+                         (ap->pairwise == WPA_CIPHER_TKIP) ? "WPA2-TKIP" : "WPA2-CCMP",
+                         sizeof(ap->sec_label));
+    } else if (ap->has_wpa1) {
+        WIFI_STRCPY_SAFE(ap->sec_label,
+                         (ap->pairwise == WPA_CIPHER_CCMP) ? "WPA1-CCMP" : "WPA1-TKIP",
+                         sizeof(ap->sec_label));
+    } else if (ap->has_wpa3) {
+        WIFI_STRCPY_SAFE(ap->sec_label, "WPA3-SAE", sizeof(ap->sec_label));
+    } else if (ap->has_wep) {
+        WIFI_STRCPY_SAFE(ap->sec_label, "WEP (unsup)", sizeof(ap->sec_label));
+    } else {
+        WIFI_STRCPY_SAFE(ap->sec_label, "Open", sizeof(ap->sec_label));
+    }
+}
+
+static void w_sort_aps_desc(void) {
+    for (int i = 0; i < g_wifi_ap_count - 1; i++) {
+        for (int j = i + 1; j < g_wifi_ap_count; j++) {
+            if (g_wifi_aps[j].rssi_dbm > g_wifi_aps[i].rssi_dbm) {
+                wifi_ap_t tmp = g_wifi_aps[i];
+                g_wifi_aps[i] = g_wifi_aps[j];
+                g_wifi_aps[j] = tmp;
+            }
+        }
+    }
+}
+
 /* ==================== Registry & Supplicant Binding ==================== */
 void wifi_registry_reset(void) {
     WIFI_MEMSET(g_wifi_devs, 0, sizeof(g_wifi_devs));
+    WIFI_MEMSET(g_wifi_aps, 0, sizeof(g_wifi_aps));
     g_wifi_count = 0;
+    g_wifi_ap_count = 0;
+    g_wifi_last_err = WIFI_ERR_OK;
+    WIFI_STRCPY_SAFE(g_wifi_last_msg, "Wi-Fi ready.", sizeof(g_wifi_last_msg));
+}
+
+int wifi_register_hw_ops(int idx, const wifi_hw_ops_t *ops) {
+    if (idx < 0 || idx >= g_wifi_count) return WIFI_ERR_NO_ADAPTER;
+    wifi_dev_t *d = &g_wifi_devs[idx];
+    if (ops) {
+        d->hw_ops = *ops;
+        d->has_hw_ops = true;
+        if (d->state == WIFI_STATE_FW_LOADED || d->state == WIFI_STATE_NEEDS_FIRMWARE) {
+            d->state = WIFI_STATE_READY;
+        }
+    } else {
+        WIFI_MEMSET(&d->hw_ops, 0, sizeof(d->hw_ops));
+        d->has_hw_ops = false;
+    }
+    return WIFI_ERR_OK;
+}
+
+void wifi_scan_clear(void) {
+    WIFI_MEMSET(g_wifi_aps, 0, sizeof(g_wifi_aps));
+    g_wifi_ap_count = 0;
+}
+
+int wifi_ingest_beacon(const uint8_t bssid[6], int8_t rssi_dbm, uint16_t cap_info,
+                       const uint8_t *ies, size_t ies_len) {
+    if (!bssid || (ies_len > 0 && !ies)) return WIFI_ERR_BAD_ARG;
+    wpa_beacon_info_t bi;
+    if (wpa_parse_beacon_ies(cap_info, ies, ies_len, &bi) != 0) return WIFI_ERR_BAD_ARG;
+
+    int slot = -1;
+    for (int i = 0; i < g_wifi_ap_count; i++) {
+        if (w_memeq6(g_wifi_aps[i].bssid, bssid)) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        if (g_wifi_ap_count < (int)WIFI_MAX_APS) {
+            slot = g_wifi_ap_count++;
+        } else {
+            /* Replace weakest AP if new signal is stronger */
+            int weakest = 0;
+            for (int i = 1; i < g_wifi_ap_count; i++) {
+                if (g_wifi_aps[i].rssi_dbm < g_wifi_aps[weakest].rssi_dbm) weakest = i;
+            }
+            if (rssi_dbm <= g_wifi_aps[weakest].rssi_dbm) return -1;
+            slot = weakest;
+        }
+    }
+
+    wifi_ap_t *ap = &g_wifi_aps[slot];
+    WIFI_MEMSET(ap, 0, sizeof(*ap));
+    WIFI_STRCPY_SAFE(ap->ssid, bi.ssid, sizeof(ap->ssid));
+    WIFI_MEMCPY(ap->bssid, bssid, 6);
+    ap->channel     = bi.channel;
+    ap->rssi_dbm    = rssi_dbm;
+    ap->quality_pct = w_rssi_to_pct(rssi_dbm);
+    ap->hidden      = bi.hidden;
+    ap->has_wpa1    = bi.has_wpa1;
+    ap->has_wpa2    = bi.has_wpa2;
+    ap->has_wep     = bi.has_wep;
+    ap->has_wpa3    = bi.has_wpa3_sae;
+    ap->best_proto  = bi.best_proto;
+    ap->pairwise    = bi.best_pairwise;
+    ap->group       = bi.best_group;
+    ap->beacon_caps = cap_info;
+    w_format_sec_label(ap);
+    w_sort_aps_desc();
+    return 0;
+}
+
+int wifi_scan_count(void) { return g_wifi_ap_count; }
+
+const wifi_ap_t *wifi_scan_get(int ap_idx) {
+    return (ap_idx >= 0 && ap_idx < g_wifi_ap_count) ? &g_wifi_aps[ap_idx] : NULL;
+}
+
+int wifi_find_ap_by_ssid(const char *ssid) {
+    if (!ssid || !ssid[0]) return -1;
+    int best = -1;
+    for (int i = 0; i < g_wifi_ap_count; i++) {
+        if (w_strieq(g_wifi_aps[i].ssid, ssid)) {
+            if (best < 0 || g_wifi_aps[i].rssi_dbm > g_wifi_aps[best].rssi_dbm) {
+                best = i;
+            }
+        }
+    }
+    return best;
+}
+
+int wifi_scan_start(int idx) {
+    if (g_wifi_count <= 0) {
+        w_set_msg(NULL, WIFI_ERR_NO_ADAPTER, "No Wi-Fi adapter detected (wired Ethernet only).");
+        return WIFI_ERR_NO_ADAPTER;
+    }
+    if (idx < 0 || idx >= g_wifi_count) idx = 0;
+    wifi_dev_t *d = &g_wifi_devs[idx];
+    if (d->rfkill_hw) {
+        w_set_msg(d, WIFI_ERR_RFKILL, "Wi-Fi radio is hardware-disabled (RF-Kill active).");
+        return WIFI_ERR_RFKILL;
+    }
+    if (d->has_hw_ops && d->hw_ops.scan) {
+        wifi_scan_clear();
+        int rc = d->hw_ops.scan(d->hw_ops.ctx);
+        if (rc < 0) {
+            w_set_msg(d, WIFI_ERR_UNSUPPORTED_HW, "Wi-Fi scan failed on radio transport.");
+            return WIFI_ERR_UNSUPPORTED_HW;
+        }
+        char msg[96];
+        WIFI_SNPRINTF(msg, sizeof(msg), "Scan complete: %d network(s) found.", g_wifi_ap_count);
+        w_set_msg(d, WIFI_ERR_OK, msg);
+        return g_wifi_ap_count;
+    }
+    if (!d->fw_loaded) {
+        char msg[96];
+        WIFI_SNPRINTF(msg, sizeof(msg), "Needs fw SYS:Devs/Firmware/%s", d->fw_name);
+        w_set_msg(d, WIFI_ERR_NEEDS_FIRMWARE, msg);
+        return WIFI_ERR_NEEDS_FIRMWARE;
+    }
+    w_set_msg(d, WIFI_ERR_UNSUPPORTED_HW, "Chipset RF scan transport not active for this card.");
+    return WIFI_ERR_UNSUPPORTED_HW;
+}
+
+int wifi_auto_negotiate(const wifi_ap_t *ap, wifi_sec_mode_t req_mode,
+                        wpa_proto_t *out_proto, wpa_cipher_t *out_pw, wpa_cipher_t *out_grp) {
+    if (!ap || !out_proto || !out_pw || !out_grp) return WIFI_ERR_BAD_ARG;
+
+    if (req_mode == WIFI_SEC_AUTO || req_mode == WIFI_SEC_WPA_MIXED) {
+        if (ap->has_wpa2) {
+            *out_proto = WPA_PROTO_WPA2;
+            *out_pw    = (ap->pairwise != WPA_CIPHER_NONE) ? ap->pairwise : WPA_CIPHER_CCMP;
+            *out_grp   = (ap->group != WPA_CIPHER_NONE) ? ap->group : *out_pw;
+            return WIFI_ERR_OK;
+        }
+        if (ap->has_wpa1) {
+            *out_proto = WPA_PROTO_WPA1;
+            *out_pw    = (ap->pairwise != WPA_CIPHER_NONE) ? ap->pairwise : WPA_CIPHER_TKIP;
+            *out_grp   = (ap->group != WPA_CIPHER_NONE) ? ap->group : *out_pw;
+            return WIFI_ERR_OK;
+        }
+        if (ap->has_wep || ap->has_wpa3) {
+            return WIFI_ERR_SEC_MISMATCH;
+        }
+        *out_proto = WPA_PROTO_OPEN;
+        *out_pw    = WPA_CIPHER_NONE;
+        *out_grp   = WPA_CIPHER_NONE;
+        return WIFI_ERR_OK;
+    }
+
+    if (req_mode == WIFI_SEC_WPA2_PSK) {
+        if (!ap->has_wpa2) return WIFI_ERR_SEC_MISMATCH;
+        *out_proto = WPA_PROTO_WPA2;
+        *out_pw    = (ap->pairwise != WPA_CIPHER_NONE) ? ap->pairwise : WPA_CIPHER_CCMP;
+        *out_grp   = (ap->group != WPA_CIPHER_NONE) ? ap->group : *out_pw;
+        return WIFI_ERR_OK;
+    }
+    if (req_mode == WIFI_SEC_WPA1_PSK) {
+        if (!ap->has_wpa1) return WIFI_ERR_SEC_MISMATCH;
+        *out_proto = WPA_PROTO_WPA1;
+        *out_pw    = (ap->pairwise != WPA_CIPHER_NONE) ? ap->pairwise : WPA_CIPHER_TKIP;
+        *out_grp   = (ap->group != WPA_CIPHER_NONE) ? ap->group : *out_pw;
+        return WIFI_ERR_OK;
+    }
+    if (req_mode == WIFI_SEC_OPEN) {
+        if (ap->has_wpa1 || ap->has_wpa2 || ap->has_wep || ap->has_wpa3) return WIFI_ERR_SEC_MISMATCH;
+        *out_proto = WPA_PROTO_OPEN;
+        *out_pw    = WPA_CIPHER_NONE;
+        *out_grp   = WPA_CIPHER_NONE;
+        return WIFI_ERR_OK;
+    }
+    return WIFI_ERR_BAD_ARG;
+}
+
+int wifi_disconnect(int idx) {
+    if (g_wifi_count <= 0) {
+        w_set_msg(NULL, WIFI_ERR_NO_ADAPTER, "No Wi-Fi adapter detected.");
+        return WIFI_ERR_NO_ADAPTER;
+    }
+    if (idx < 0 || idx >= g_wifi_count) idx = 0;
+    wifi_dev_t *d = &g_wifi_devs[idx];
+    if (d->has_hw_ops && d->hw_ops.disconnect) {
+        d->hw_ops.disconnect(d->hw_ops.ctx);
+    }
+    WIFI_MEMSET(&d->wpa, 0, sizeof(d->wpa));
+    d->ssid[0] = '\0';
+    WIFI_MEMSET(d->bssid, 0, 6);
+    d->channel = 0;
+    d->rssi_dbm = 0;
+    d->quality_pct = 0;
+    d->active_proto = WPA_PROTO_OPEN;
+    d->active_pairwise = WPA_CIPHER_NONE;
+    d->active_group = WPA_CIPHER_NONE;
+    d->state = d->has_hw_ops ? WIFI_STATE_READY : (d->fw_loaded ? WIFI_STATE_FW_LOADED : WIFI_STATE_NEEDS_FIRMWARE);
+    w_set_msg(d, WIFI_ERR_OK, "Wi-Fi disconnected.");
+    return WIFI_ERR_OK;
+}
+
+int wifi_connect(int idx, const char *ssid, const char *passphrase, wifi_sec_mode_t sec_mode) {
+    if (!ssid || !ssid[0]) {
+        w_set_msg(NULL, WIFI_ERR_BAD_ARG, "Enter or select a Wi-Fi SSID first.");
+        return WIFI_ERR_BAD_ARG;
+    }
+    if (g_wifi_count <= 0) {
+        w_set_msg(NULL, WIFI_ERR_NO_ADAPTER, "No Wi-Fi adapter detected (wired Ethernet only).");
+        return WIFI_ERR_NO_ADAPTER;
+    }
+    if (idx < 0 || idx >= g_wifi_count) idx = 0;
+    wifi_dev_t *d = &g_wifi_devs[idx];
+    if (d->rfkill_hw) {
+        w_set_msg(d, WIFI_ERR_RFKILL, "Wi-Fi radio is hardware-disabled (RF-Kill active).");
+        return WIFI_ERR_RFKILL;
+    }
+    if (!d->has_hw_ops && !d->fw_loaded) {
+        char msg[96];
+        WIFI_SNPRINTF(msg, sizeof(msg), "Needs fw SYS:Devs/Firmware/%s", d->fw_name);
+        w_set_msg(d, WIFI_ERR_NEEDS_FIRMWARE, msg);
+        return WIFI_ERR_NEEDS_FIRMWARE;
+    }
+    if (!d->has_hw_ops) {
+        w_set_msg(d, WIFI_ERR_UNSUPPORTED_HW, "Firmware loaded, but chipset RF TX/RX driver not active.");
+        return WIFI_ERR_UNSUPPORTED_HW;
+    }
+
+    int ap_idx = wifi_find_ap_by_ssid(ssid);
+    if (ap_idx < 0 && d->hw_ops.scan) {
+        wifi_scan_clear();
+        (void)d->hw_ops.scan(d->hw_ops.ctx);
+        ap_idx = wifi_find_ap_by_ssid(ssid);
+    }
+    if (ap_idx < 0) {
+        char msg[96];
+        WIFI_SNPRINTF(msg, sizeof(msg), "SSID '%s' not found in scan results.", ssid);
+        w_set_msg(d, WIFI_ERR_AP_NOT_FOUND, msg);
+        return WIFI_ERR_AP_NOT_FOUND;
+    }
+
+    const wifi_ap_t *ap = &g_wifi_aps[ap_idx];
+    wpa_proto_t proto = WPA_PROTO_OPEN;
+    wpa_cipher_t pw = WPA_CIPHER_NONE, grp = WPA_CIPHER_NONE;
+    if (wifi_auto_negotiate(ap, sec_mode, &proto, &pw, &grp) != WIFI_ERR_OK) {
+        char msg[96];
+        WIFI_SNPRINTF(msg, sizeof(msg), "Security mismatch for '%s' (AP is %s).", ap->ssid, ap->sec_label);
+        w_set_msg(d, WIFI_ERR_SEC_MISMATCH, msg);
+        return WIFI_ERR_SEC_MISMATCH;
+    }
+
+    if ((proto == WPA_PROTO_WPA1 || proto == WPA_PROTO_WPA2) && !wpa2_is_valid_psk(passphrase)) {
+        w_set_msg(d, WIFI_ERR_BAD_PSK, "Invalid Wi-Fi password (need 8-63 ASCII chars or 64 hex).");
+        return WIFI_ERR_BAD_PSK;
+    }
+
+    /* Build IE for association */
+    uint8_t ie[32];
+    size_t ie_len = 0;
+    if (proto == WPA_PROTO_WPA2) ie_len = wpa_build_rsn_ie(ie, sizeof(ie), pw, grp);
+    else if (proto == WPA_PROTO_WPA1) ie_len = wpa_build_wpa1_ie(ie, sizeof(ie), pw, grp);
+
+    uint8_t snonce[WPA2_NONCE_LEN];
+    WIFI_MEMSET(snonce, 0, sizeof(snonce));
+    if (d->mac[0] == 0 && d->mac[1] == 0 && d->mac[2] == 0 &&
+        d->mac[3] == 0 && d->mac[4] == 0 && d->mac[5] == 0) {
+        d->mac[0] = 0x02U; d->mac[1] = 0x80U; d->mac[2] = 0x86U;
+        d->mac[3] = (uint8_t)(d->device_id >> 8);
+        d->mac[4] = (uint8_t)(d->device_id & 0xFFU);
+        d->mac[5] = (uint8_t)(idx + 1);
+    }
+
+    if (!d->hw_ops.assoc || d->hw_ops.assoc(d->hw_ops.ctx, ap, d->mac, ie, ie_len, snonce) != 0) {
+        d->state = WIFI_STATE_FAILED;
+        w_set_msg(d, WIFI_ERR_AUTH_FAILED, "802.11 association failed with access point.");
+        return WIFI_ERR_AUTH_FAILED;
+    }
+    d->state = WIFI_STATE_ASSOCIATED;
+
+    if (wifi_configure_psk(idx, ap->ssid, passphrase ? passphrase : "",
+                           proto, pw, grp, ap->bssid, d->mac, snonce) != 0) {
+        d->state = WIFI_STATE_FAILED;
+        w_set_msg(d, WIFI_ERR_BAD_PSK, "Failed to initialize WPA supplicant context.");
+        return WIFI_ERR_BAD_PSK;
+    }
+
+    d->active_pairwise = pw;
+    d->active_group = grp;
+    WIFI_MEMCPY(d->bssid, ap->bssid, 6);
+    d->channel = ap->channel;
+    d->rssi_dbm = ap->rssi_dbm;
+    d->quality_pct = ap->quality_pct;
+
+    if (proto == WPA_PROTO_OPEN) {
+        d->state = WIFI_STATE_CONNECTED;
+        if (d->hw_ops.set_keys) (void)d->hw_ops.set_keys(d->hw_ops.ctx, &d->wpa);
+        char msg[96];
+        WIFI_SNPRINTF(msg, sizeof(msg), "Connected to '%s' (Open, ch %u).", ap->ssid, (unsigned)ap->channel);
+        w_set_msg(d, WIFI_ERR_OK, msg);
+        return WIFI_ERR_OK;
+    }
+
+    /* Run EAPOL-Key 4-way handshake via radio transport (Msg1->Msg2, Msg3->Msg4) */
+    if (!d->hw_ops.exchange_eapol) {
+        d->state = WIFI_STATE_FAILED;
+        w_set_msg(d, WIFI_ERR_UNSUPPORTED_HW, "Radio driver lacks EAPOL exchange transport.");
+        return WIFI_ERR_UNSUPPORTED_HW;
+    }
+    uint8_t rx[512], tx[512];
+    size_t rx_len = 0, tx_len = 0;
+    if (d->hw_ops.exchange_eapol(d->hw_ops.ctx, NULL, 0, rx, sizeof(rx), &rx_len) != 0 || rx_len == 0) {
+        d->state = WIFI_STATE_FAILED;
+        w_set_msg(d, WIFI_ERR_AUTH_FAILED, "Timed out waiting for EAPOL-Key Msg1.");
+        return WIFI_ERR_AUTH_FAILED;
+    }
+    for (int step = 0; step < 4; step++) {
+        int hrc = wifi_handle_eapol(idx, rx, rx_len, tx, sizeof(tx), &tx_len);
+        if (hrc != 0) {
+            d->state = WIFI_STATE_FAILED;
+            w_set_msg(d, WIFI_ERR_AUTH_FAILED,
+                      (hrc == -2) ? "WPA authentication failed (wrong password or bad MIC)."
+                                  : "EAPOL-Key 4-way handshake failed.");
+            return WIFI_ERR_AUTH_FAILED;
+        }
+        rx_len = 0;
+        if (d->hw_ops.exchange_eapol(d->hw_ops.ctx, tx, tx_len, rx, sizeof(rx), &rx_len) != 0) {
+            if (d->wpa.state == WPA2_STATE_ESTABLISHED) break;
+            d->state = WIFI_STATE_FAILED;
+            w_set_msg(d, WIFI_ERR_AUTH_FAILED, "EAPOL-Key transport failed during handshake.");
+            return WIFI_ERR_AUTH_FAILED;
+        }
+        if (d->wpa.state == WPA2_STATE_ESTABLISHED && rx_len == 0) break;
+    }
+
+    if (d->wpa.state != WPA2_STATE_ESTABLISHED) {
+        d->state = WIFI_STATE_FAILED;
+        w_set_msg(d, WIFI_ERR_AUTH_FAILED, "WPA handshake did not complete.");
+        return WIFI_ERR_AUTH_FAILED;
+    }
+    if (d->hw_ops.set_keys) {
+        if (d->hw_ops.set_keys(d->hw_ops.ctx, &d->wpa) != 0) {
+            d->state = WIFI_STATE_FAILED;
+            w_set_msg(d, WIFI_ERR_AUTH_FAILED, "Failed to install PTK/GTK on radio hardware.");
+            return WIFI_ERR_AUTH_FAILED;
+        }
+    }
+    d->state = WIFI_STATE_CONNECTED;
+    char msg[96];
+    WIFI_SNPRINTF(msg, sizeof(msg), "Connected to '%s' (%s, ch %u).",
+                  ap->ssid, ap->sec_label, (unsigned)ap->channel);
+    w_set_msg(d, WIFI_ERR_OK, msg);
+    return WIFI_ERR_OK;
+}
+
+int wifi_get_status(int idx, wifi_status_t *out) {
+    if (!out) return WIFI_ERR_BAD_ARG;
+    WIFI_MEMSET(out, 0, sizeof(*out));
+    out->dev_count = g_wifi_count;
+    out->ap_count = g_wifi_ap_count;
+    out->last_err = g_wifi_last_err;
+    WIFI_STRCPY_SAFE(out->last_msg, g_wifi_last_msg, sizeof(out->last_msg));
+    if (g_wifi_count <= 0) {
+        out->state = WIFI_STATE_ABSENT;
+        out->dev_idx = -1;
+        return 0;
+    }
+    if (idx < 0 || idx >= g_wifi_count) idx = 0;
+    const wifi_dev_t *d = &g_wifi_devs[idx];
+    out->dev_idx         = idx;
+    out->bus             = d->bus;
+    out->state           = d->state;
+    out->present         = d->present;
+    out->fw_loaded       = d->fw_loaded;
+    out->rfkill_hw       = d->rfkill_hw;
+    out->hw_radio_ready  = d->has_hw_ops;
+    out->connected       = (d->state == WIFI_STATE_CONNECTED);
+    out->fw_size         = d->fw_size;
+    out->fw_tlv_count    = d->fw_tlv_count;
+    out->caps            = d->caps;
+    out->channel         = d->channel;
+    out->rssi_dbm        = d->rssi_dbm;
+    out->quality_pct     = d->quality_pct;
+    out->active_proto    = d->active_proto;
+    out->active_pairwise = d->active_pairwise;
+    out->active_group    = d->active_group;
+    WIFI_MEMCPY(out->bssid, d->bssid, 6);
+    WIFI_STRCPY_SAFE(out->name, d->name, sizeof(out->name));
+    WIFI_STRCPY_SAFE(out->hwid, d->hwid, sizeof(out->hwid));
+    WIFI_STRCPY_SAFE(out->fw_name, d->fw_name, sizeof(out->fw_name));
+    WIFI_STRCPY_SAFE(out->ssid, d->ssid, sizeof(out->ssid));
+    if (d->last_msg[0]) {
+        out->last_err = d->last_err;
+        WIFI_STRCPY_SAFE(out->last_msg, d->last_msg, sizeof(out->last_msg));
+    }
+    return 0;
 }
 
 int wifi_register_pci_info(uint8_t pbus, uint8_t pdev, uint8_t pfunc,
@@ -439,6 +892,8 @@ int wifi_register_pci_info(uint8_t pbus, uint8_t pdev, uint8_t pfunc,
     WIFI_STRCPY_SAFE(d->name, desc.name, sizeof(d->name));
     WIFI_STRCPY_SAFE(d->fw_name, desc.fw_name, sizeof(d->fw_name));
     wifi_format_pci_hwid(d, d->hwid, sizeof(d->hwid));
+    WIFI_SNPRINTF(d->last_msg, sizeof(d->last_msg), "Needs fw SYS:Devs/Firmware/%s", d->fw_name);
+    d->last_err = WIFI_ERR_NEEDS_FIRMWARE;
     return idx;
 }
 
@@ -471,7 +926,9 @@ int wifi_notify_usb_dev(uint16_t vid, uint16_t pid,
     WIFI_STRCPY_SAFE(d->name, desc.name, sizeof(d->name));
     WIFI_STRCPY_SAFE(d->fw_name, desc.fw_name, sizeof(d->fw_name));
     wifi_format_usb_hwid(d, d->hwid, sizeof(d->hwid));
-    WIFI_LOG("[WIFI] USB %s (%s) — WPA1/WPA2 ready; needs fw SYS:Devs/Firmware/%s\n",
+    WIFI_SNPRINTF(d->last_msg, sizeof(d->last_msg), "Needs fw SYS:Devs/Firmware/%s", d->fw_name);
+    d->last_err = WIFI_ERR_NEEDS_FIRMWARE;
+    WIFI_LOG("[WIFI] USB %s (%s) - WPA1/WPA2 ready; needs fw SYS:Devs/Firmware/%s\n",
              d->name, d->hwid, d->fw_name);
     return idx;
 }
@@ -480,14 +937,20 @@ int wifi_configure_psk(int idx, const char *ssid, const char *passphrase,
                        wpa_proto_t proto, wpa_cipher_t pairwise, wpa_cipher_t group,
                        const uint8_t aa[6], const uint8_t spa[6],
                        const uint8_t snonce[WPA2_NONCE_LEN]) {
-    if (idx < 0 || idx >= g_wifi_count || !ssid || !passphrase || !aa || !spa || !snonce) return -1;
-    if (proto != WPA_PROTO_WPA1 && proto != WPA_PROTO_WPA2) return -1;
+    if (idx < 0 || idx >= g_wifi_count || !ssid || !aa || !spa || !snonce) return -1;
+    if (proto != WPA_PROTO_OPEN && proto != WPA_PROTO_WPA1 && proto != WPA_PROTO_WPA2) return -1;
     wifi_dev_t *d = &g_wifi_devs[idx];
 
     uint8_t pmk[WPA2_PMK_LEN];
-    wpa2_derive_pmk(passphrase, ssid, pmk);
+    WIFI_MEMSET(pmk, 0, sizeof(pmk));
+    if (proto == WPA_PROTO_WPA1 || proto == WPA_PROTO_WPA2) {
+        if (!passphrase || !wpa2_is_valid_psk(passphrase)) return -1;
+        wpa2_derive_pmk(passphrase, ssid, pmk);
+    }
     wpa_ctx_init_ex(&d->wpa, proto, pairwise, group, aa, spa, pmk, snonce);
     d->active_proto = proto;
+    d->active_pairwise = pairwise;
+    d->active_group = group;
     WIFI_STRCPY_SAFE(d->ssid, ssid, sizeof(d->ssid));
     return 0;
 }
@@ -499,6 +962,8 @@ int wifi_handle_eapol(int idx, const uint8_t *rx_frame, size_t rx_len,
     int rc = wpa_supplicant_rx_eapol(&d->wpa, rx_frame, rx_len, out_reply, out_cap, out_reply_len);
     if (rc == 0 && d->wpa.state == WPA2_STATE_ESTABLISHED) {
         d->state = WIFI_STATE_CONNECTED;
+    } else if (rc == -2 || d->wpa.state == WPA2_STATE_FAILED) {
+        d->state = WIFI_STATE_FAILED;
     }
     return rc;
 }
@@ -510,7 +975,18 @@ const wifi_dev_t *wifi_get_dev(int idx) {
 }
 
 void wifi_driver_init(void) {
-    WIFI_LOG("[WIFI] PCI/USB Wi-Fi subsystem ready (%d adapter(s) detected; WPA1/TKIP + WPA2/CCMP supplicant active).\n",
+    if (g_wifi_count > 0) {
+        WIFI_SNPRINTF(g_wifi_last_msg, sizeof(g_wifi_last_msg),
+                      "Detected %s; stage fw SYS:Devs/Firmware/%s",
+                      g_wifi_devs[0].name, g_wifi_devs[0].fw_name);
+        g_wifi_last_err = WIFI_ERR_NEEDS_FIRMWARE;
+    } else {
+        WIFI_STRCPY_SAFE(g_wifi_last_msg,
+                         "No Wi-Fi adapter detected (using wired Ethernet).",
+                         sizeof(g_wifi_last_msg));
+        g_wifi_last_err = WIFI_ERR_NO_ADAPTER;
+    }
+    WIFI_LOG("[WIFI] PCI/USB Wi-Fi subsystem ready (%d adapter(s) detected; WPA1/TKIP + WPA2/CCMP auto-discovery supplicant active).\n",
              g_wifi_count);
 }
 

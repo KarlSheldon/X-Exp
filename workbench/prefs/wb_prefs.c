@@ -5087,22 +5087,102 @@ void wb_app_prefs_usb(void) {
 
 /* ==================== Network & WiFi Preferences (SYS:Prefs/Network) ==================== */
 #define NET_PREFS_INI "ENVARC:Sys/network.ini"
-static const char *const g_wifi_sec_lbls[5] = { "WPA2-PSK", "WPA3-SAE", "WPA/WPA2", "Open", NULL };
+#define WIFI_UI_MAX_ROWS 18
+static const char *const g_wifi_sec_lbls[6] = { "Auto", "WPA2-PSK", "WPA1-PSK", "WPA/WPA2", "Open", NULL };
 
 typedef struct net_pref_st {
     BOOL use_dhcp;
     char ip[24], mask[24], gw[24], dns[24];
     char wifi_ssid[64], wifi_psk[64];
-    int  wifi_sec;
+    int  wifi_sec;       /* 0=Auto, 1=WPA2-PSK, 2=WPA1-PSK, 3=WPA/WPA2, 4=Open */
     BOOL wifi_auto;
-    char status[128];
-    struct Gadget *glist, *g_dhcp, *g_ip, *g_mask, *g_gw, *g_dns, *g_ssid, *g_psk, *g_sec, *g_wauto;
+    char status[160];
+#ifdef PFS3_FREESTANDING
+    k68_wifi_status_t wst;
+    k68_wifi_ap_t     aps[16];
+#endif
+    int  ap_count;
+    int  row_count;
+    int  row_sel;
+    int  row_is_ap[WIFI_UI_MAX_ROWS];
+    char row_ssid[WIFI_UI_MAX_ROWS][33];
+    int  row_sec[WIFI_UI_MAX_ROWS];
+    char row_text[WIFI_UI_MAX_ROWS][80];
+    const char *row_ptrs[WIFI_UI_MAX_ROWS + 1];
+    struct Gadget *glist, *g_dhcp, *g_ip, *g_mask, *g_gw, *g_dns;
+    struct Gadget *g_list, *g_ssid, *g_psk, *g_sec, *g_wauto;
 } net_pref_st_t;
 
 static void net_ip_fmt(ULONG be, char *out, size_t cap) {
     wb_snprintf(out, cap, "%u.%u.%u.%u",
-                (unsigned)(be & 0xFFU), (unsigned)((be >> 8) & 0xFFU),
-                (unsigned)((be >> 16) & 0xFFU), (unsigned)((be >> 24) & 0xFFU));
+                (unsigned)((be >> 24) & 0xFFU), (unsigned)((be >> 16) & 0xFFU),
+                (unsigned)((be >> 8) & 0xFFU), (unsigned)(be & 0xFFU));
+}
+
+static void net_wifi_rebuild_rows(net_pref_st_t *st, BOOL refresh_list) {
+    st->row_count = 0;
+#ifdef PFS3_FREESTANDING
+    k68_wifi_get_status(0, &st->wst);
+    st->ap_count = st->wst.ap_count;
+    if (st->ap_count > 16) st->ap_count = 16;
+    for (int i = 0; i < st->ap_count && st->row_count < WIFI_UI_MAX_ROWS; i++) {
+        if (k68_wifi_get_ap(i, &st->aps[i]) != 0) continue;
+        int r = st->row_count++;
+        st->row_is_ap[r] = 1;
+        wb_strncpy(st->row_ssid[r], st->aps[i].ssid, 32);
+        st->row_ssid[r][32] = '\0';
+        int auto_sec = 0;
+        if (st->aps[i].has_wpa2 && st->aps[i].has_wpa1) auto_sec = 3;
+        else if (st->aps[i].has_wpa2) auto_sec = 1;
+        else if (st->aps[i].has_wpa1) auto_sec = 2;
+        else if (!st->aps[i].has_wep && !st->aps[i].has_wpa3) auto_sec = 4;
+        st->row_sec[r] = auto_sec;
+        BOOL is_saved = (st->wifi_ssid[0] && wb_strcmp(st->wifi_ssid, st->aps[i].ssid) == 0);
+        wb_snprintf(st->row_text[r], sizeof(st->row_text[r]),
+                    "%3u%%  Ch%2u  %-11s  %s%s",
+                    (unsigned)st->aps[i].quality_pct, (unsigned)st->aps[i].channel,
+                    st->aps[i].sec_label,
+                    st->aps[i].hidden ? "<hidden>" : st->aps[i].ssid,
+                    is_saved ? " [Saved]" : "");
+        st->row_ptrs[r] = st->row_text[r];
+    }
+#endif
+    /* Include saved SSID from ENVARC:Sys/network.ini if not already in scanned list */
+    if (st->wifi_ssid[0] && st->row_count < WIFI_UI_MAX_ROWS) {
+        BOOL found = FALSE;
+        for (int i = 0; i < st->row_count; i++) {
+            if (wb_strcmp(st->row_ssid[i], st->wifi_ssid) == 0) { found = TRUE; break; }
+        }
+        if (!found) {
+            int r = st->row_count++;
+            st->row_is_ap[r] = 0;
+            wb_strncpy(st->row_ssid[r], st->wifi_ssid, 32);
+            st->row_ssid[r][32] = '\0';
+            st->row_sec[r] = st->wifi_sec;
+            wb_snprintf(st->row_text[r], sizeof(st->row_text[r]),
+                        "[Saved]    %-11s  %s",
+                        g_wifi_sec_lbls[st->wifi_sec % 5], st->wifi_ssid);
+            st->row_ptrs[r] = st->row_text[r];
+        }
+    }
+    if (st->row_count == 0) {
+        st->row_is_ap[0] = 0;
+        st->row_ssid[0][0] = '\0';
+        st->row_sec[0] = 0;
+        wb_strcpy(st->row_text[0], "(No Wi-Fi networks found - click Search Wi-Fi)");
+        st->row_ptrs[0] = st->row_text[0];
+        st->row_count = 1;
+    }
+    st->row_ptrs[st->row_count] = NULL;
+    if (st->row_sel >= st->row_count) st->row_sel = 0;
+    if (refresh_list && st->g_list) {
+        struct TagItem lt[] = {
+            { GTLV_Labels, (IPTR)st->row_ptrs },
+            { GTLV_Selected, (IPTR)st->row_sel },
+            { TAG_DONE, 0 }
+        };
+        GT_SetGadgetAttrsA(st->g_list, NULL, NULL, lt);
+    }
 }
 
 static void net_ini_load(net_pref_st_t *st) {
@@ -5113,7 +5193,7 @@ static void net_ini_load(net_pref_st_t *st) {
     wb_strcpy(st->dns, "8.8.8.8");
     st->wifi_ssid[0] = 0;
     st->wifi_psk[0] = 0;
-    st->wifi_sec = 0;
+    st->wifi_sec = 0; /* Default to Auto-discover */
     st->wifi_auto = TRUE;
     UBYTE *buf = NULL; ULONG len = 0;
     if (wb_file_read_all(NET_PREFS_INI, &buf, &len) != 0 || !buf) return;
@@ -5133,7 +5213,7 @@ static void net_ini_load(net_pref_st_t *st) {
         else if (wb_strcmp(line, "dns") == 0 && eq[0]) wb_strncpy(st->dns, eq, sizeof(st->dns) - 1);
         else if (wb_strcmp(line, "wifi_ssid") == 0) wb_strncpy(st->wifi_ssid, eq, sizeof(st->wifi_ssid) - 1);
         else if (wb_strcmp(line, "wifi_psk") == 0) wb_strncpy(st->wifi_psk, eq, sizeof(st->wifi_psk) - 1);
-        else if (wb_strcmp(line, "wifi_sec") == 0) st->wifi_sec = wb_atoi(eq) % 4;
+        else if (wb_strcmp(line, "wifi_sec") == 0) st->wifi_sec = wb_atoi(eq) % 5;
         else if (wb_strcmp(line, "wifi_auto") == 0) st->wifi_auto = (wb_atoi(eq) != 0);
     }
     wb_free(buf);
@@ -5157,7 +5237,7 @@ static void net_sync_from_ui(net_pref_st_t *st) {
     if (st->g_dns && st->g_dns->SpecialInfo) wb_strncpy(st->dns, ((struct StringInfo *)st->g_dns->SpecialInfo)->Buffer, sizeof(st->dns) - 1);
     if (st->g_ssid && st->g_ssid->SpecialInfo) wb_strncpy(st->wifi_ssid, ((struct StringInfo *)st->g_ssid->SpecialInfo)->Buffer, sizeof(st->wifi_ssid) - 1);
     if (st->g_psk && st->g_psk->SpecialInfo) wb_strncpy(st->wifi_psk, ((struct StringInfo *)st->g_psk->SpecialInfo)->Buffer, sizeof(st->wifi_psk) - 1);
-    if (st->g_sec) st->wifi_sec = (int)(gt_get_val(st->g_sec) % 4U);
+    if (st->g_sec) st->wifi_sec = (int)(gt_get_val(st->g_sec) % 5U);
     if (st->g_wauto) st->wifi_auto = gt_get_val(st->g_wauto) ? TRUE : FALSE;
 }
 
@@ -5177,28 +5257,44 @@ static void net_pref_draw(struct Window *w, struct RastPort *rp) {
     wb_memset(&ni, 0, sizeof(ni));
 #ifdef PFS3_FREESTANDING
     net_get_info(&ni);
+    k68_wifi_get_status(0, &st->wst);
 #endif
-    char sip[24], smask[24], sgw[24], sdns[24];
+    char sip[24], sgw[24], sdns[24];
     net_ip_fmt(ni.ip_be, sip, sizeof(sip));
-    net_ip_fmt(ni.mask_be, smask, sizeof(smask));
     net_ip_fmt(ni.gw_be, sgw, sizeof(sgw));
     net_ip_fmt(ni.dns_be, sdns, sizeof(sdns));
 
-    gfx_fill_rect_argb(rp, 10, 6, 488, 38, ni.link_up ? 0xFF1F6A45U : 0xFF1F4E8CU);
-    char hdr[112], sub[128];
-    wb_snprintf(hdr, sizeof(hdr), "Wired NIC: %s  |  MAC %02X:%02X:%02X:%02X:%02X:%02X",
+    gfx_fill_rect_argb(rp, 10, 6, 528, 52, ni.link_up ? 0xFF1F6A45U : 0xFF1F4E8CU);
+    char hdr[128], sub[128], wln[128];
+    wb_snprintf(hdr, sizeof(hdr), "Wired NIC: %s | MAC %02X:%02X:%02X:%02X:%02X:%02X",
                 ni.present ? (ni.link_up ? "Link UP" : "No Link") : "Not Detected",
                 ni.mac[0], ni.mac[1], ni.mac[2], ni.mac[3], ni.mac[4], ni.mac[5]);
     wb_snprintf(sub, sizeof(sub), "IP %s  GW %s  DNS %s  (RX:%u TX:%u)",
                 sip, sgw, sdns, (unsigned)ni.rx_pkts, (unsigned)ni.tx_pkts);
-    gfx_draw_text_argb(rp, 18, 21, hdr, -1, 0xFFFFFFFFU, 0, FALSE);
-    gfx_draw_text_argb(rp, 18, 36, sub, -1, 0xFFDCEBFFU, 0, FALSE);
+#ifdef PFS3_FREESTANDING
+    if (st->wst.present) {
+        if (st->wst.connected) {
+            wb_snprintf(wln, sizeof(wln), "Wi-Fi: CONNECTED to %s (Ch %u, %u%%) | %s",
+                        st->wst.ssid, (unsigned)st->wst.channel, (unsigned)st->wst.quality_pct, st->wst.name);
+        } else {
+            wb_snprintf(wln, sizeof(wln), "Wi-Fi: %s | FW:%s | RF-Kill:%s",
+                        st->wst.name, st->wst.fw_loaded ? "OK" : "missing",
+                        st->wst.rfkill_hw ? "ON" : "OFF");
+        }
+    } else {
+        wb_strcpy(wln, "Wi-Fi: No adapter detected (WPA1/WPA2 auto-discovery ready)");
+    }
+#else
+    wb_strcpy(wln, "Wi-Fi: Host preview (no hardware radio)");
+#endif
+    gfx_draw_text_argb(rp, 18, 20, hdr, -1, 0xFFFFFFFFU, 0, FALSE);
+    gfx_draw_text_argb(rp, 18, 35, sub, -1, 0xFFDCEBFFU, 0, FALSE);
+    gfx_draw_text_argb(rp, 18, 50, wln, -1, 0xFFFFEFA8U, 0, FALSE);
 
-    gfx_draw_text_argb(rp, 14, 152, "Wi-Fi WPA1(TKIP)/WPA2(CCMP) ready (fw in SYS:Devs/Firmware/):", -1, 0xFF1F4E8CU, 0, FALSE);
-    gfx_draw_text_argb(rp, 14, 166, "Ethernet: Intel e1000/e1000e/I219, Realtek RTL8168/8169/8125, VirtIO-Net.", -1, 0xFF333333U, 0, FALSE);
+    gfx_draw_text_argb(rp, 14, 158, "Wi-Fi Networks (auto-discovers WPA/WPA2):", -1, 0xFF1F4E8CU, 0, FALSE);
 
-    gfx_fill_rect_argb(rp, 10, 294, 488, 18, 0xFF2B4C7EU);
-    gfx_draw_text_argb(rp, 16, 307, st->status, -1, 0xFFFFFFFFU, 0, FALSE);
+    gfx_fill_rect_argb(rp, 10, 398, 528, 22, 0xFF2B4C7EU);
+    gfx_draw_text_argb(rp, 16, 413, st->status, -1, 0xFFFFFFFFU, 0, FALSE);
 }
 
 static void net_pref_ev(struct Window *w, struct IntuiMessage *m) {
@@ -5208,7 +5304,52 @@ static void net_pref_ev(struct Window *w, struct IntuiMessage *m) {
     if (m->Class == IDCMP_GADGETUP && m->IAddress) {
         UWORD gid = ((struct Gadget *)m->IAddress)->GadgetID;
         net_sync_from_ui(st);
-        if (gid == 10) { /* Apply / Renew */
+        if (gid == 15) { /* SSID ListView selection */
+            int sel = (int)gt_get_val(st->g_list);
+            if (sel >= 0 && sel < st->row_count) {
+                st->row_sel = sel;
+                if (st->row_ssid[sel][0]) {
+                    wb_strncpy(st->wifi_ssid, st->row_ssid[sel], sizeof(st->wifi_ssid) - 1);
+                    st->wifi_ssid[sizeof(st->wifi_ssid) - 1] = '\0';
+                    st->wifi_sec = st->row_sec[sel] % 5;
+                    if (st->g_ssid) {
+                        struct TagItem ts[] = { { GTST_String, (IPTR)st->wifi_ssid }, { TAG_DONE, 0 } };
+                        GT_SetGadgetAttrsA(st->g_ssid, w, NULL, ts);
+                    }
+                    if (st->g_sec) {
+                        struct TagItem tc[] = { { GTCY_Active, (IPTR)st->wifi_sec }, { TAG_DONE, 0 } };
+                        GT_SetGadgetAttrsA(st->g_sec, w, NULL, tc);
+                    }
+#ifdef PFS3_FREESTANDING
+                    if (st->row_is_ap[sel] && sel < st->ap_count) {
+                        wb_snprintf(st->status, sizeof(st->status),
+                                    "Selected '%s' (%s, Ch %u, %u%%, %s)",
+                                    st->aps[sel].ssid, st->aps[sel].sec_label,
+                                    (unsigned)st->aps[sel].channel, (unsigned)st->aps[sel].quality_pct,
+                                    st->aps[sel].bssid);
+                    } else
+#endif
+                    {
+                        wb_snprintf(st->status, sizeof(st->status),
+                                    "Selected saved SSID '%s' (%s).",
+                                    st->wifi_ssid, g_wifi_sec_lbls[st->wifi_sec % 5]);
+                    }
+                }
+            }
+        } else if (gid == 14) { /* Search Wi-Fi */
+#ifdef PFS3_FREESTANDING
+            int rc = k68_wifi_scan(0);
+            net_wifi_rebuild_rows(st, TRUE);
+            if (rc >= 0) {
+                wb_snprintf(st->status, sizeof(st->status), "Found %d Wi-Fi network(s). Click one to select.", st->ap_count);
+            } else {
+                wb_strncpy(st->status, st->wst.msg[0] ? st->wst.msg : "Wi-Fi scan failed.", sizeof(st->status) - 1);
+            }
+#else
+            net_wifi_rebuild_rows(st, TRUE);
+            wb_strcpy(st->status, "Search Wi-Fi (host preview: no hardware radio).");
+#endif
+        } else if (gid == 10) { /* Apply / DHCP */
             net_ini_save(st);
 #ifdef PFS3_FREESTANDING
             if (st->use_dhcp) {
@@ -5225,9 +5366,27 @@ static void net_pref_ev(struct Window *w, struct IntuiMessage *m) {
 #else
             wb_strcpy(st->status, "Saved settings (host preview).");
 #endif
-        } else if (gid == 11) { /* Connect WiFi */
+        } else if (gid == 11) { /* Connect WiFi (with auto-discovery) */
             net_ini_save(st);
-            wb_strcpy(st->status, "Wi-Fi saved; WPA1/WPA2 ready (stage chipset fw in SYS:Devs/Firmware/).");
+#ifdef PFS3_FREESTANDING
+            int rc = k68_wifi_connect(0, st->wifi_ssid, st->wifi_psk, st->wifi_sec);
+            net_wifi_rebuild_rows(st, TRUE);
+            if (rc == 0) {
+                wb_strncpy(st->status, st->wst.msg[0] ? st->wst.msg : "Wi-Fi connected.", sizeof(st->status) - 1);
+            } else {
+                wb_strncpy(st->status, st->wst.msg[0] ? st->wst.msg : "Wi-Fi connect failed.", sizeof(st->status) - 1);
+            }
+#else
+            wb_strcpy(st->status, "Saved Wi-Fi profile (host preview).");
+#endif
+        } else if (gid == 16) { /* Disconnect WiFi */
+#ifdef PFS3_FREESTANDING
+            (void)k68_wifi_disconnect(0);
+            net_wifi_rebuild_rows(st, TRUE);
+            wb_strncpy(st->status, st->wst.msg[0] ? st->wst.msg : "Wi-Fi disconnected.", sizeof(st->status) - 1);
+#else
+            wb_strcpy(st->status, "Disconnected (host preview).");
+#endif
         } else if (gid == 12) { /* Save */
             net_ini_save(st);
             net_pref_close(w);
@@ -5244,51 +5403,66 @@ void wb_app_prefs_network(void) {
     net_pref_st_t *st = (net_pref_st_t *)wb_zalloc(sizeof(net_pref_st_t));
     if (!st) return;
     net_ini_load(st);
+    net_wifi_rebuild_rows(st, FALSE);
+#ifdef PFS3_FREESTANDING
+    if (st->wst.msg[0]) wb_strncpy(st->status, st->wst.msg, sizeof(st->status) - 1);
+    else wb_strcpy(st->status, "Click Search Wi-Fi to scan nearby networks.");
+#else
     wb_strcpy(st->status, "Network & Wi-Fi settings saved to ENVARC:Sys/network.ini");
+#endif
 
     struct Gadget *glist = NULL, *g = CreateContext(&glist);
-    struct NewGadget nd = { 16, 56, 18, 16, (STRPTR)"Use DHCP (wired)", NULL, 1, PLACETEXT_RIGHT, NULL, NULL };
+    struct NewGadget nd = { 16, 86, 18, 16, (STRPTR)"Use DHCP (wired)", NULL, 1, PLACETEXT_RIGHT, NULL, NULL };
     struct TagItem td[] = { { GTCB_Checked, st->use_dhcp ? 1U : 0U }, { TAG_DONE, 0 } };
     st->g_dhcp = g = CreateGadgetA(CHECKBOX_KIND, g, &nd, td);
 
-    struct NewGadget ni = { 96, 80, 144, 20, (STRPTR)"IP Addr:", NULL, 2, PLACETEXT_LEFT, NULL, NULL };
+    struct NewGadget ni = { 92, 110, 168, 20, (STRPTR)"IP Addr:", NULL, 2, PLACETEXT_LEFT, NULL, NULL };
     struct TagItem ti[] = { { GTST_String, (IPTR)st->ip }, { GTST_MaxChars, 22 }, { TAG_DONE, 0 } };
     st->g_ip = g = CreateGadgetA(STRING_KIND, g, &ni, ti);
-    struct NewGadget nm = { 340, 80, 144, 20, (STRPTR)"Netmask:", NULL, 3, PLACETEXT_LEFT, NULL, NULL };
+    struct NewGadget nm = { 356, 110, 176, 20, (STRPTR)"Netmask:", NULL, 3, PLACETEXT_LEFT, NULL, NULL };
     struct TagItem tm[] = { { GTST_String, (IPTR)st->mask }, { GTST_MaxChars, 22 }, { TAG_DONE, 0 } };
     st->g_mask = g = CreateGadgetA(STRING_KIND, g, &nm, tm);
-    struct NewGadget ng = { 96, 106, 144, 20, (STRPTR)"Gateway:", NULL, 4, PLACETEXT_LEFT, NULL, NULL };
+    struct NewGadget ng = { 92, 136, 168, 20, (STRPTR)"Gateway:", NULL, 4, PLACETEXT_LEFT, NULL, NULL };
     struct TagItem tg[] = { { GTST_String, (IPTR)st->gw }, { GTST_MaxChars, 22 }, { TAG_DONE, 0 } };
     st->g_gw = g = CreateGadgetA(STRING_KIND, g, &ng, tg);
-    struct NewGadget nns = { 340, 106, 144, 20, (STRPTR)"DNS:", NULL, 5, PLACETEXT_LEFT, NULL, NULL };
+    struct NewGadget nns = { 356, 136, 176, 20, (STRPTR)"DNS:", NULL, 5, PLACETEXT_LEFT, NULL, NULL };
     struct TagItem tns[] = { { GTST_String, (IPTR)st->dns }, { GTST_MaxChars, 22 }, { TAG_DONE, 0 } };
     st->g_dns = g = CreateGadgetA(STRING_KIND, g, &nns, tns);
 
-    struct NewGadget ns = { 96, 184, 200, 20, (STRPTR)"WiFi SSID:", NULL, 6, PLACETEXT_LEFT, NULL, NULL };
-    struct TagItem ts[] = { { GTST_String, (IPTR)st->wifi_ssid }, { GTST_MaxChars, 62 }, { TAG_DONE, 0 } };
+    struct NewGadget bsc = { 418, 164, 114, 22, (STRPTR)"Search Wi-Fi", NULL, 14, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &bsc, NULL);
+
+    struct NewGadget nlv = { 14, 192, 518, 118, NULL, NULL, 15, 0, NULL, NULL };
+    struct TagItem tlv[] = { { GTLV_Labels, (IPTR)st->row_ptrs }, { GTLV_Selected, (IPTR)st->row_sel }, { TAG_DONE, 0 } };
+    st->g_list = g = CreateGadgetA(LISTVIEW_KIND, g, &nlv, tlv);
+
+    struct NewGadget ns = { 92, 320, 220, 20, (STRPTR)"WiFi SSID:", NULL, 6, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem ts[] = { { GTST_String, (IPTR)st->wifi_ssid }, { GTST_MaxChars, 32 }, { TAG_DONE, 0 } };
     st->g_ssid = g = CreateGadgetA(STRING_KIND, g, &ns, ts);
-    struct NewGadget nsc = { 370, 184, 114, 20, (STRPTR)"Sec:", NULL, 7, PLACETEXT_LEFT, NULL, NULL };
-    struct TagItem tsc[] = { { GTCY_Labels, (IPTR)g_wifi_sec_lbls }, { GTCY_Active, (IPTR)(st->wifi_sec % 4) }, { TAG_DONE, 0 } };
+    struct NewGadget nsc = { 386, 320, 146, 20, (STRPTR)"Sec:", NULL, 7, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem tsc[] = { { GTCY_Labels, (IPTR)g_wifi_sec_lbls }, { GTCY_Active, (IPTR)(st->wifi_sec % 5) }, { TAG_DONE, 0 } };
     st->g_sec = g = CreateGadgetA(CYCLE_KIND, g, &nsc, tsc);
-    struct NewGadget np = { 96, 210, 200, 20, (STRPTR)"Password:", NULL, 8, PLACETEXT_LEFT, NULL, NULL };
-    struct TagItem tp[] = { { GTST_String, (IPTR)st->wifi_psk }, { GTST_MaxChars, 62 }, { TAG_DONE, 0 } };
+    struct NewGadget np = { 92, 348, 220, 20, (STRPTR)"Password:", NULL, 8, PLACETEXT_LEFT, NULL, NULL };
+    struct TagItem tp[] = { { GTST_String, (IPTR)st->wifi_psk }, { GTST_MaxChars, 64 }, { TAG_DONE, 0 } };
     st->g_psk = g = CreateGadgetA(STRING_KIND, g, &np, tp);
-    struct NewGadget nwa = { 316, 212, 18, 16, (STRPTR)"Auto-Connect", NULL, 9, PLACETEXT_RIGHT, NULL, NULL };
+    struct NewGadget nwa = { 334, 350, 18, 16, (STRPTR)"Auto-Connect", NULL, 9, PLACETEXT_RIGHT, NULL, NULL };
     struct TagItem twa[] = { { GTCB_Checked, st->wifi_auto ? 1U : 0U }, { TAG_DONE, 0 } };
     st->g_wauto = g = CreateGadgetA(CHECKBOX_KIND, g, &nwa, twa);
 
-    struct NewGadget ba = { 16, 248, 112, 22, (STRPTR)"Apply / DHCP", NULL, 10, 0, NULL, NULL };
+    struct NewGadget ba = { 14, 384, 108, 24, (STRPTR)"Apply / DHCP", NULL, 10, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &ba, NULL);
-    struct NewGadget bw = { 142, 248, 116, 22, (STRPTR)"Save WiFi", NULL, 11, 0, NULL, NULL };
+    struct NewGadget bw = { 130, 384, 108, 24, (STRPTR)"Connect WiFi", NULL, 11, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &bw, NULL);
-    struct NewGadget bsv = { 272, 248, 100, 22, (STRPTR)"Save", NULL, 12, 0, NULL, NULL };
+    struct NewGadget bd = { 246, 384, 96, 24, (STRPTR)"Disconnect", NULL, 16, 0, NULL, NULL };
+    g = CreateGadgetA(BUTTON_KIND, g, &bd, NULL);
+    struct NewGadget bsv = { 350, 384, 88, 24, (STRPTR)"Save", NULL, 12, 0, NULL, NULL };
     g = CreateGadgetA(BUTTON_KIND, g, &bsv, NULL);
-    struct NewGadget bcn = { 386, 248, 100, 22, (STRPTR)"Cancel", NULL, 13, 0, NULL, NULL };
+    struct NewGadget bcn = { 446, 384, 86, 24, (STRPTR)"Cancel", NULL, 13, 0, NULL, NULL };
     CreateGadgetA(BUTTON_KIND, g, &bcn, NULL);
     st->glist = glist;
 
     struct TagItem wt[] = {
-        { WA_Left, 220 }, { WA_Top, 136 }, { WA_Width, 520 }, { WA_Height, 348 },
+        { WA_Left, 200 }, { WA_Top, 92 }, { WA_Width, 558 }, { WA_Height, 456 },
         { WA_Title, (IPTR)"Network & Wi-Fi Preferences" },
         { WA_Flags, WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE },
         { WA_Gadgets, (IPTR)glist }, { WA_UserData, (IPTR)st }, { TAG_DONE, 0 }

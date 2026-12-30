@@ -318,8 +318,43 @@ void wpa2_pbkdf2_sha1(const uint8_t *pass, size_t pass_len,
     }
 }
 
+static int w_hex_nibble(char c) {
+    if (c >= '0' && c <= '9') return (int)(c - '0');
+    if (c >= 'a' && c <= 'f') return (int)(c - 'a') + 10;
+    if (c >= 'A' && c <= 'F') return (int)(c - 'A') + 10;
+    return -1;
+}
+
+bool wpa2_is_valid_psk(const char *passphrase) {
+    if (!passphrase) return false;
+    size_t len = WPA2_STRLEN(passphrase);
+    if (len == 64U) {
+        for (size_t i = 0; i < 64U; i++) {
+            if (w_hex_nibble(passphrase[i]) < 0) return false;
+        }
+        return true;
+    }
+    if (len < 8U || len > 63U) return false;
+    for (size_t i = 0; i < len; i++) {
+        uint8_t ch = (uint8_t)passphrase[i];
+        if (ch < 32U || ch > 126U) return false;
+    }
+    return true;
+}
+
 void wpa2_derive_pmk(const char *passphrase, const char *ssid, uint8_t pmk[WPA2_PMK_LEN]) {
     size_t plen = passphrase ? WPA2_STRLEN(passphrase) : 0;
+    /* IEEE 802.11i allows a 64-hex-character pre-derived 256-bit PMK directly */
+    if (plen == 64U) {
+        bool all_hex = true;
+        for (size_t i = 0; i < 32U; i++) {
+            int hi = w_hex_nibble(passphrase[i * 2U]);
+            int lo = w_hex_nibble(passphrase[i * 2U + 1U]);
+            if (hi < 0 || lo < 0) { all_hex = false; break; }
+            pmk[i] = (uint8_t)((hi << 4) | lo);
+        }
+        if (all_hex) return;
+    }
     size_t slen = ssid ? WPA2_STRLEN(ssid) : 0;
     wpa2_pbkdf2_sha1((const uint8_t *)passphrase, plen,
                      (const uint8_t *)ssid, slen, 4096U, pmk, WPA2_PMK_LEN);
@@ -940,7 +975,10 @@ int wpa_parse_rsn_ie(const uint8_t *ie, size_t ie_len, wpa_ie_info_t *out) {
     uint16_t ac = w_rd16le(ie + off); off += 2;
     if (ac == 0 || off + (size_t)ac * 4U > elen + 2U) return -1;
     for (uint16_t i = 0; i < ac; i++) {
-        if (w_ct_eq(ie + off, g_rsn_oui, 3) && ie[off + 3] == WPA_AKM_PSK) out->akm = WPA_AKM_PSK;
+        if (w_ct_eq(ie + off, g_rsn_oui, 3)) {
+            if (ie[off + 3] == WPA_AKM_PSK) out->akm = WPA_AKM_PSK;
+            else if (ie[off + 3] == WPA_AKM_SAE_SUITE && out->akm == WPA_AKM_NONE) out->akm = (wpa_akm_t)WPA_AKM_SAE_SUITE;
+        }
         off += 4;
     }
     if (off + 2U <= elen + 2U) out->caps = w_rd16le(ie + off);
@@ -994,6 +1032,96 @@ int wpa_parse_wpa1_ie(const uint8_t *ie, size_t ie_len, wpa_ie_info_t *out) {
     return (out->pairwise != WPA_CIPHER_NONE && out->akm == WPA_AKM_PSK) ? 0 : -2;
 }
 
+int wpa_parse_beacon_ies(uint16_t cap_info, const uint8_t *ies, size_t ies_len,
+                         wpa_beacon_info_t *out) {
+    if (!out || (ies_len > 0 && !ies)) return -1;
+    WPA2_MEMSET(out, 0, sizeof(*out));
+    out->has_privacy = (cap_info & 0x0010U) != 0U;
+    out->hidden = true;
+
+    size_t off = 0;
+    while (off + 2U <= ies_len) {
+        uint8_t id = ies[off];
+        uint8_t elen = ies[off + 1U];
+        if (off + 2U + elen > ies_len) break;
+        const uint8_t *payload = ies + off + 2U;
+
+        if (id == 0x00U) { /* SSID */
+            if (elen == 0) {
+                out->hidden = true;
+                out->ssid[0] = '\0';
+            } else {
+                size_t cp = (elen > 32U) ? 32U : (size_t)elen;
+                bool all_zero = true;
+                for (size_t i = 0; i < cp; i++) {
+                    if (payload[i] != 0) all_zero = false;
+                    out->ssid[i] = (char)payload[i];
+                }
+                out->ssid[cp] = '\0';
+                out->hidden = all_zero;
+            }
+        } else if (id == 0x03U && elen >= 1U) { /* DS Parameter Set (channel) */
+            out->channel = payload[0];
+        } else if (id == 0x3DU && elen >= 1U && out->channel == 0) { /* HT Operation primary ch */
+            out->channel = payload[0];
+        } else if (id == 0x30U) { /* RSN (WPA2 / WPA3) */
+            wpa_ie_info_t rsn;
+            int rrc = wpa_parse_rsn_ie(ies + off, (size_t)elen + 2U, &rsn);
+            if (rrc == 0) {
+                out->has_wpa2 = true;
+                out->rsn_ie = rsn;
+            } else if (rrc == -2 && (uint32_t)rsn.akm == WPA_AKM_SAE_SUITE) {
+                out->has_wpa3_sae = true;
+                out->rsn_ie = rsn;
+            }
+        } else if (id == 0xDDU && elen >= 4U &&
+                   w_ct_eq(payload, g_wpa1_oui, 3) && payload[3] == 0x01U) { /* WPA1 Vendor IE */
+            wpa_ie_info_t w1;
+            if (wpa_parse_wpa1_ie(ies + off, (size_t)elen + 2U, &w1) == 0) {
+                out->has_wpa1 = true;
+                out->wpa1_ie = w1;
+            }
+        }
+        /* Check if RSN IE also contains AKM SAE alongside PSK (WPA2/WPA3 transition mode) */
+        if (id == 0x30U && elen >= 18U) {
+            uint16_t pc = w_rd16le(payload + 6U);
+            size_t aoff = 8U + (size_t)pc * 4U;
+            if (aoff + 2U <= elen) {
+                uint16_t ac = w_rd16le(payload + aoff);
+                aoff += 2U;
+                for (uint16_t i = 0; i < ac && aoff + 4U <= elen; i++, aoff += 4U) {
+                    if (w_ct_eq(payload + aoff, g_rsn_oui, 3) &&
+                        payload[aoff + 3U] == WPA_AKM_SAE_SUITE) {
+                        out->has_wpa3_sae = true;
+                    }
+                }
+            }
+        }
+        off += 2U + elen;
+    }
+
+    /* Auto-negotiate strongest mutually supported protocol & cipher */
+    if (out->has_wpa2) {
+        out->best_proto    = WPA_PROTO_WPA2;
+        out->best_pairwise = out->rsn_ie.pairwise;
+        out->best_group    = out->rsn_ie.group;
+    } else if (out->has_wpa1) {
+        out->best_proto    = WPA_PROTO_WPA1;
+        out->best_pairwise = out->wpa1_ie.pairwise;
+        out->best_group    = out->wpa1_ie.group;
+    } else if (out->has_privacy) {
+        out->has_wep       = !out->has_wpa3_sae;
+        out->best_proto    = WPA_PROTO_OPEN;
+        out->best_pairwise = WPA_CIPHER_NONE;
+        out->best_group    = WPA_CIPHER_NONE;
+    } else {
+        out->best_proto    = WPA_PROTO_OPEN;
+        out->best_pairwise = WPA_CIPHER_NONE;
+        out->best_group    = WPA_CIPHER_NONE;
+    }
+    return 0;
+}
+
 int wpa_extract_gtk_kde(const uint8_t *key_data, size_t key_data_len,
                         uint8_t *out_gtk, uint8_t *out_gtk_len, uint8_t *out_gtk_id) {
     if (!key_data || !out_gtk || !out_gtk_len || !out_gtk_id) return -1;
@@ -1032,10 +1160,14 @@ void wpa_ctx_init_ex(wpa2_ctx_t *ctx, wpa_proto_t proto,
     WPA2_MEMCPY(ctx->snonce, snonce, WPA2_NONCE_LEN);
     if (proto == WPA_PROTO_WPA1) {
         ctx->assoc_ie_len = (uint8_t)wpa_build_wpa1_ie(ctx->assoc_ie, sizeof(ctx->assoc_ie), pairwise, group);
+        ctx->state = WPA2_STATE_WAIT_MSG1;
     } else if (proto == WPA_PROTO_WPA2) {
         ctx->assoc_ie_len = (uint8_t)wpa_build_rsn_ie(ctx->assoc_ie, sizeof(ctx->assoc_ie), pairwise, group);
+        ctx->state = WPA2_STATE_WAIT_MSG1;
+    } else {
+        ctx->assoc_ie_len = 0;
+        ctx->state = WPA2_STATE_ESTABLISHED;
     }
-    ctx->state = WPA2_STATE_WAIT_MSG1;
 }
 
 void wpa2_ctx_init(wpa2_ctx_t *ctx, const uint8_t aa[6], const uint8_t spa[6],
@@ -1214,7 +1346,9 @@ int wpa_supplicant_rx_eapol(wpa2_ctx_t *ctx,
     uint16_t expected_ver = (ctx->proto == WPA_PROTO_WPA1) ? WPA_KEY_INFO_VER_WPA1 : WPA_KEY_INFO_VER_WPA2;
 
     if (is_pair && !has_mic) {
-        /* 4-Way Handshake Message 1 */
+        /* 4-Way Handshake Message 1 (allow AP retry with >= replay during WAIT_MSG3) */
+        if (ctx->state == WPA2_STATE_WAIT_MSG3 && hdr.replay_counter < ctx->replay_counter) return -3;
+        if (ctx->state == WPA2_STATE_ESTABLISHED && hdr.replay_counter <= ctx->replay_counter) return -3;
         WPA2_MEMCPY(ctx->anonce, hdr.nonce, WPA2_NONCE_LEN);
         ctx->replay_counter = hdr.replay_counter;
         wpa2_derive_ptk(ctx->pmk, ctx->aa, ctx->spa, ctx->anonce, ctx->snonce, ctx->ptk);

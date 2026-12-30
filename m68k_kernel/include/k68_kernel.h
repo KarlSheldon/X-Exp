@@ -71,6 +71,18 @@
 #define KPV_USBSER_UNIT      0x30U
 #define KPV_USBSER_MAGIC_VAL 0x55534552U
 
+#define KPV_WIFI_BASE        0xFF013000U
+#define KPV_WIFI_MAGIC       0x00U
+#define KPV_WIFI_CMD         0x04U
+#define KPV_WIFI_ARG0        0x08U
+#define KPV_WIFI_BUF_PA      0x0CU
+#define KPV_WIFI_BUF_LEN     0x10U
+#define KPV_WIFI_RES         0x14U
+#define KPV_WIFI_DEV_CNT     0x18U
+#define KPV_WIFI_AP_CNT      0x1CU
+#define KPV_WIFI_STATE       0x20U
+#define KPV_WIFI_MAGIC_VAL   0x57494649U
+
 #define KPV_CPUCTL_MAGIC     0x00U
 #define KPV_CPUCTL_PROFILE   0x04U
 #define KPV_CPUCTL_COMPAT    0x08U

@@ -355,12 +355,277 @@ static void test_wpa1_full_handshake_and_countermeasure(void) {
     CHECK(sta.countermeasure, "countermeasure triggered on 2nd failure");
 }
 
+static size_t append_ie(uint8_t *buf, size_t off, uint8_t id, const uint8_t *data, uint8_t len) {
+    buf[off++] = id;
+    buf[off++] = len;
+    if (len && data) memcpy(buf + off, data, len);
+    return off + len;
+}
+
+static size_t build_beacon_ies(uint8_t *out, const char *ssid, uint8_t ch,
+                               bool add_rsn, wpa_cipher_t rsn_pw, bool add_sae,
+                               bool add_wpa1, wpa_cipher_t w1_pw) {
+    size_t off = 0;
+    size_t slen = ssid ? strlen(ssid) : 0;
+    off = append_ie(out, off, 0x00U, (const uint8_t *)ssid, (uint8_t)slen);
+    off = append_ie(out, off, 0x03U, &ch, 1U);
+    if (add_rsn) {
+        if (add_sae) {
+            /* RSN IE with AKM = SAE (00:0F:AC:08) only */
+            uint8_t sae_ie[22];
+            wpa_build_rsn_ie(sae_ie, sizeof(sae_ie), rsn_pw, rsn_pw);
+            sae_ie[19] = 0x08U;
+            memcpy(out + off, sae_ie, 22);
+            off += 22;
+        } else {
+            off += wpa_build_rsn_ie(out + off, 64, rsn_pw, rsn_pw);
+        }
+    }
+    if (add_wpa1) {
+        off += wpa_build_wpa1_ie(out + off, 64, w1_pw, w1_pw);
+    }
+    return off;
+}
+
+typedef struct {
+    int        eapol_step;
+    bool       keys_installed;
+    bool       disconnected;
+    wpa_proto_t ap_proto;
+    uint8_t    ap_mac[6];
+    uint8_t    sta_mac[6];
+    uint8_t    anonce[32];
+    uint8_t    snonce[32];
+    uint8_t    ap_pmk[32];
+    uint8_t    ap_ptk[64];
+} mock_ap_radio_t;
+
+static int mock_radio_scan(void *ctx) {
+    (void)ctx;
+    uint8_t ies[128];
+    const uint8_t b_open[6]  = { 0x00,0x11,0x22,0x33,0x44,0x01 };
+    const uint8_t b_mix[6]   = { 0x00,0x11,0x22,0x33,0x44,0x02 };
+    const uint8_t b_wpa1[6]  = { 0x00,0x11,0x22,0x33,0x44,0x03 };
+    const uint8_t b_wep[6]   = { 0x00,0x11,0x22,0x33,0x44,0x04 };
+    const uint8_t b_wpa3[6]  = { 0x00,0x11,0x22,0x33,0x44,0x05 };
+    const uint8_t b_hid[6]   = { 0x00,0x11,0x22,0x33,0x44,0x06 };
+
+    size_t n = build_beacon_ies(ies, "CafeOpen", 1, false, WPA_CIPHER_NONE, false, false, WPA_CIPHER_NONE);
+    wifi_ingest_beacon(b_open, -72, 0x0001U, ies, n);
+
+    n = build_beacon_ies(ies, "HomeMixed", 6, true, WPA_CIPHER_CCMP, false, true, WPA_CIPHER_TKIP);
+    wifi_ingest_beacon(b_mix, -48, 0x0011U, ies, n);
+
+    /* Duplicate BSSID with stronger RSSI should update in place, not duplicate */
+    wifi_ingest_beacon(b_mix, -44, 0x0011U, ies, n);
+
+    n = build_beacon_ies(ies, "LegacyWPA1", 11, false, WPA_CIPHER_NONE, false, true, WPA_CIPHER_TKIP);
+    wifi_ingest_beacon(b_wpa1, -60, 0x0011U, ies, n);
+
+    n = build_beacon_ies(ies, "OldWEP", 3, false, WPA_CIPHER_NONE, false, false, WPA_CIPHER_NONE);
+    wifi_ingest_beacon(b_wep, -80, 0x0011U, ies, n);
+
+    n = build_beacon_ies(ies, "OnlyWPA3", 36, true, WPA_CIPHER_CCMP, true, false, WPA_CIPHER_NONE);
+    wifi_ingest_beacon(b_wpa3, -55, 0x0011U, ies, n);
+
+    n = build_beacon_ies(ies, "", 9, true, WPA_CIPHER_CCMP, false, false, WPA_CIPHER_NONE);
+    wifi_ingest_beacon(b_hid, -88, 0x0011U, ies, n);
+    return 6;
+}
+
+static int mock_radio_assoc(void *ctx, const wifi_ap_t *ap, const uint8_t spa[6],
+                            const uint8_t *ie, size_t ie_len, uint8_t out_snonce[32]) {
+    (void)ie; (void)ie_len;
+    mock_ap_radio_t *r = (mock_ap_radio_t *)ctx;
+    r->eapol_step = 0;
+    r->keys_installed = false;
+    r->disconnected = false;
+    r->ap_proto = ap->best_proto;
+    memcpy(r->ap_mac, ap->bssid, 6);
+    memcpy(r->sta_mac, spa, 6);
+    for (int i = 0; i < 32; i++) {
+        r->anonce[i] = (uint8_t)(0xA1 + i);
+        r->snonce[i] = (uint8_t)(0x31 + i);
+    }
+    memcpy(out_snonce, r->snonce, 32);
+    return 0;
+}
+
+static int mock_radio_exchange_eapol(void *ctx, const uint8_t *tx, size_t tx_len,
+                                     uint8_t *rx, size_t rx_cap, size_t *rx_len) {
+    mock_ap_radio_t *r = (mock_ap_radio_t *)ctx;
+    wpa_eapol_key_hdr_t h;
+    *rx_len = 0;
+    if (r->eapol_step == 0 && tx == NULL) {
+        /* AP -> STA Msg1 */
+        memset(&h, 0, sizeof(h));
+        h.eapol_ver = (r->ap_proto == WPA_PROTO_WPA1) ? 1 : 2;
+        h.desc_type = (r->ap_proto == WPA_PROTO_WPA1) ? WPA_KEY_DESC_WPA1 : WPA_KEY_DESC_RSN;
+        h.key_info  = (uint16_t)(((r->ap_proto == WPA_PROTO_WPA1) ? WPA_KEY_INFO_VER_WPA1 : WPA_KEY_INFO_VER_WPA2) |
+                                 WPA_KEY_INFO_TYPE_PAIR | WPA_KEY_INFO_ACK);
+        h.key_len   = (r->ap_proto == WPA_PROTO_WPA1) ? 32 : 16;
+        h.replay_counter = 1;
+        memcpy(h.nonce, r->anonce, 32);
+        *rx_len = wpa_eapol_encode(&h, NULL, rx, rx_cap);
+        r->eapol_step = 1;
+        return 0;
+    }
+    if (r->eapol_step == 1 && tx && tx_len >= WPA_EAPOL_HDR_LEN) {
+        /* STA -> AP Msg2, verify and reply Msg3 */
+        wpa2_derive_ptk(r->ap_pmk, r->ap_mac, r->sta_mac, r->anonce, r->snonce, r->ap_ptk);
+        wpa_eapol_key_hdr_t m2h;
+        if (wpa_eapol_decode(tx, tx_len, &m2h, NULL) != 0) return -1;
+        uint8_t copy[256], exp_mic[16];
+        memcpy(copy, tx, tx_len);
+        memset(copy + 81, 0, 16);
+        wpa_eapol_mic_for_proto(r->ap_proto, r->ap_ptk, copy, tx_len, exp_mic);
+        if (memcmp(exp_mic, m2h.key_mic, 16) != 0) {
+            /* Send a Msg3 signed with wrong key so supplicant cleanly rejects MIC */
+            uint8_t bad_ptk[64];
+            memset(bad_ptk, 0xEE, sizeof(bad_ptk));
+            memset(&h, 0, sizeof(h));
+            h.eapol_ver = (r->ap_proto == WPA_PROTO_WPA1) ? 1 : 2;
+            h.desc_type = (r->ap_proto == WPA_PROTO_WPA1) ? WPA_KEY_DESC_WPA1 : WPA_KEY_DESC_RSN;
+            h.key_info  = (uint16_t)(((r->ap_proto == WPA_PROTO_WPA1) ? WPA_KEY_INFO_VER_WPA1 : WPA_KEY_INFO_VER_WPA2) |
+                                     WPA_KEY_INFO_TYPE_PAIR | WPA_KEY_INFO_INSTALL | WPA_KEY_INFO_ACK | WPA_KEY_INFO_MIC);
+            h.replay_counter = 2;
+            memcpy(h.nonce, r->anonce, 32);
+            *rx_len = wpa_eapol_encode(&h, NULL, rx, rx_cap);
+            wpa_eapol_mic_for_proto(r->ap_proto, bad_ptk, rx, *rx_len, rx + 81);
+            r->eapol_step = 2;
+            return 0;
+        }
+        uint8_t gtk[16], kde[32], wrapped[40];
+        for (int i = 0; i < 16; i++) gtk[i] = (uint8_t)(0x40 + i);
+        memset(&h, 0, sizeof(h));
+        h.eapol_ver = (r->ap_proto == WPA_PROTO_WPA1) ? 1 : 2;
+        h.desc_type = (r->ap_proto == WPA_PROTO_WPA1) ? WPA_KEY_DESC_WPA1 : WPA_KEY_DESC_RSN;
+        h.key_info  = (uint16_t)(((r->ap_proto == WPA_PROTO_WPA1) ? WPA_KEY_INFO_VER_WPA1 : WPA_KEY_INFO_VER_WPA2) |
+                                 WPA_KEY_INFO_TYPE_PAIR | WPA_KEY_INFO_INSTALL | WPA_KEY_INFO_ACK | WPA_KEY_INFO_MIC);
+        h.key_len   = (r->ap_proto == WPA_PROTO_WPA1) ? 32 : 16;
+        h.replay_counter = 2;
+        memcpy(h.nonce, r->anonce, 32);
+        if (r->ap_proto == WPA_PROTO_WPA2) {
+            size_t kde_len = 0;
+            build_gtk_kde(1, gtk, 16, kde, &kde_len);
+            wpa2_aes_key_wrap(r->ap_ptk + 16, kde, kde_len, wrapped);
+            h.key_info |= WPA_KEY_INFO_SECURE | WPA_KEY_INFO_ENC_DATA;
+            h.key_data_len = (uint16_t)(kde_len + 8U);
+            *rx_len = wpa_eapol_encode(&h, wrapped, rx, rx_cap);
+        } else {
+            *rx_len = wpa_eapol_encode(&h, NULL, rx, rx_cap);
+        }
+        wpa_eapol_mic_for_proto(r->ap_proto, r->ap_ptk, rx, *rx_len, rx + 81);
+        r->eapol_step = 2;
+        return 0;
+    }
+    if (r->eapol_step == 2) {
+        r->eapol_step = 3;
+        return 0; /* Msg4 received, done */
+    }
+    return -1;
+}
+
+static int mock_radio_set_keys(void *ctx, const wpa2_ctx_t *wpa) {
+    (void)wpa;
+    ((mock_ap_radio_t *)ctx)->keys_installed = true;
+    return 0;
+}
+
+static void mock_radio_disconnect(void *ctx) {
+    ((mock_ap_radio_t *)ctx)->disconnected = true;
+}
+
+static void test_discovery_scan_and_autoconnect(void) {
+    /* 1. PSK validation & 64-hex raw PMK derivation */
+    CHECK(!wpa2_is_valid_psk("short"), "reject PSK < 8 chars");
+    CHECK(wpa2_is_valid_psk("valid-wpa2-key"), "accept ASCII 8..63 PSK");
+    uint8_t pmk_ascii[32], pmk_hex[32];
+    wpa2_derive_pmk("valid-wpa2-key", "HomeMixed", pmk_ascii);
+    char hex64[65];
+    for (int i = 0; i < 32; i++) sprintf(hex64 + i * 2, "%02x", pmk_ascii[i]);
+    hex64[64] = '\0';
+    CHECK(wpa2_is_valid_psk(hex64), "accept 64-hex raw PMK");
+    wpa2_derive_pmk(hex64, "HomeMixed", pmk_hex);
+    CHECK(memcmp(pmk_ascii, pmk_hex, 32) == 0, "64-hex PSK decodes directly to identical PMK");
+
+    /* 2. Honest error when zero adapters exist */
+    wifi_registry_reset();
+    CHECK(wifi_scan_start(0) == WIFI_ERR_NO_ADAPTER, "scan reports NO_ADAPTER when absent");
+    CHECK(wifi_connect(0, "HomeMixed", "valid-wpa2-key", WIFI_SEC_AUTO) == WIFI_ERR_NO_ADAPTER,
+          "connect reports NO_ADAPTER when absent");
+
+    /* 3. Honest error when AX201 detected without firmware */
+    int ax = wifi_register_pci_info(0, 0x14, 3, 0x8086, 0x06F0, 0x8086, 0x0074, 0, 2, 0x80, 0, 0xD0400000ULL);
+    CHECK(ax == 0, "re-register AX201");
+    CHECK(wifi_scan_start(ax) == WIFI_ERR_NEEDS_FIRMWARE, "scan reports NEEDS_FIRMWARE without ucode");
+
+    /* 4. Attach mock radio ops & verify scan dedup + RSSI sorting + auto-discovery */
+    mock_ap_radio_t ap;
+    memset(&ap, 0, sizeof(ap));
+    wifi_hw_ops_t ops = {
+        &ap, mock_radio_scan, mock_radio_assoc, mock_radio_exchange_eapol,
+        mock_radio_set_keys, mock_radio_disconnect
+    };
+    CHECK(wifi_register_hw_ops(ax, &ops) == WIFI_ERR_OK, "register hw_ops");
+    CHECK(wifi_scan_start(ax) == 6, "scan discovers 6 unique APs (duplicate BSSID merged)");
+    CHECK(wifi_scan_get(0) && strcmp(wifi_scan_get(0)->ssid, "HomeMixed") == 0 &&
+          wifi_scan_get(0)->rssi_dbm == -44 && strcmp(wifi_scan_get(0)->sec_label, "WPA/WPA2") == 0,
+          "strongest AP sorted first & mixed WPA/WPA2 detected");
+    CHECK(wifi_scan_get(0)->quality_pct == 100U, "-44 dBm maps to 100% quality");
+
+    int idx_wep = wifi_find_ap_by_ssid("OldWEP");
+    CHECK(idx_wep >= 0 && wifi_scan_get(idx_wep)->has_wep, "WEP AP flagged honestly");
+    int idx_wpa3 = wifi_find_ap_by_ssid("OnlyWPA3");
+    CHECK(idx_wpa3 >= 0 && wifi_scan_get(idx_wpa3)->has_wpa3, "WPA3-SAE-only AP flagged");
+
+    /* 5. Auto-connect to mixed WPA/WPA2 AP -> negotiates WPA2-CCMP & completes 4-way */
+    wpa2_derive_pmk("valid-wpa2-key", "HomeMixed", ap.ap_pmk);
+    CHECK(wifi_connect(ax, "HomeMixed", "valid-wpa2-key", WIFI_SEC_AUTO) == WIFI_ERR_OK,
+          "auto-connect to mixed WPA/WPA2 succeeds");
+    wifi_status_t st;
+    CHECK(wifi_get_status(ax, &st) == 0 && st.connected &&
+          st.active_proto == WPA_PROTO_WPA2 && st.active_pairwise == WPA_CIPHER_CCMP &&
+          strcmp(st.ssid, "HomeMixed") == 0 && ap.keys_installed,
+          "status reports connected WPA2-CCMP with keys installed");
+
+    /* 6. Wrong password rejected with WIFI_ERR_AUTH_FAILED */
+    CHECK(wifi_connect(ax, "HomeMixed", "wrong-password-123", WIFI_SEC_AUTO) == WIFI_ERR_AUTH_FAILED,
+          "wrong password fails EAPOL MIC check");
+    CHECK(wifi_get_status(ax, &st) == 0 && !st.connected && st.state == WIFI_STATE_FAILED,
+          "status transitions to FAILED on wrong password");
+
+    /* 7. Forced OPEN on WPA2 AP rejected with WIFI_ERR_SEC_MISMATCH */
+    CHECK(wifi_connect(ax, "HomeMixed", "", WIFI_SEC_OPEN) == WIFI_ERR_SEC_MISMATCH,
+          "reject OPEN forced on WPA2 AP");
+
+    /* 8. Auto-connect to legacy WPA1-TKIP AP */
+    wpa2_derive_pmk("legacy-pass-1", "LegacyWPA1", ap.ap_pmk);
+    CHECK(wifi_connect(ax, "LegacyWPA1", "legacy-pass-1", WIFI_SEC_AUTO) == WIFI_ERR_OK,
+          "auto-connect to WPA1-TKIP succeeds");
+    CHECK(wifi_get_status(ax, &st) == 0 && st.connected &&
+          st.active_proto == WPA_PROTO_WPA1 && st.active_pairwise == WPA_CIPHER_TKIP,
+          "status reports connected WPA1-TKIP");
+
+    /* 9. Auto-connect to Open AP without password */
+    CHECK(wifi_connect(ax, "CafeOpen", "", WIFI_SEC_AUTO) == WIFI_ERR_OK,
+          "auto-connect to Open AP succeeds");
+    CHECK(wifi_get_status(ax, &st) == 0 && st.connected && st.active_proto == WPA_PROTO_OPEN,
+          "status reports connected Open");
+
+    /* 10. Disconnect clears active connection cleanly */
+    CHECK(wifi_disconnect(ax) == WIFI_ERR_OK && ap.disconnected, "disconnect calls hw_ops");
+    CHECK(wifi_get_status(ax, &st) == 0 && !st.connected && st.ssid[0] == '\0',
+          "status cleared after disconnect");
+}
+
 int main(void) {
     CHECK(wpa2_selftest(), "wpa2_selftest() RFC/FIPS/IEEE 802.11i vectors");
     test_hw_database_and_compat_ids();
     test_iwl_mmio_and_firmware();
     test_wpa2_full_handshake_and_data();
     test_wpa1_full_handshake_and_countermeasure();
+    test_discovery_scan_and_autoconnect();
 
     printf("[WIFI-WPA-TEST] %d / %d checks PASSED (%d failed)\n",
            g_checks - g_fails, g_checks, g_fails);

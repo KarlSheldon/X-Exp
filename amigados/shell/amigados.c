@@ -1748,6 +1748,7 @@ static int c_mount(const char *args) {
 extern int cmd_ifconfig(const char *);
 extern int cmd_ping(const char *);
 extern int cmd_netstat(const char *);
+extern int cmd_wifi(const char *);
 extern int cmd_wget(const char *);
 extern int cmd_curl(const char *);
 extern int cmd_nslookup(const char *);
@@ -1855,6 +1856,7 @@ static const struct { const char *name; int (*fn)(const char *); } g_cmd_disp[] 
     { "HDTOOLBOX", cmd_hdtoolbox },
     { "KMODCTL", cmd_kmodctl }, { "PLUGINCTL", cmd_pluginctl }, { "POSIXSH", cmd_posixsh },
     { "IFCONFIG", cmd_ifconfig }, { "PING", cmd_ping }, { "NETSTAT", cmd_netstat },
+    { "WIFI", cmd_wifi },
     { "WGET", cmd_wget }, { "CURL", cmd_curl }, { "NSLOOKUP", cmd_nslookup }, { "HTTPSERVE", cmd_httpserve },
     { "INITPRINTER", cmd_initprinter }, { "PRINTFILES", cmd_printfiles },
     { "GRAPHICDUMP", cmd_graphicdump }, { "PRINTPREVIEW", cmd_printpreview },
@@ -1907,7 +1909,7 @@ static const char g_prefs_cmds[] =
     "FONT PALETTE WBPATTERN OVERSCAN POINTER INPUT LOCALE ICONTROL "
     "SOUND SERIAL PRINTERPS ASL WORKBENCH REACTION "
     "MENU MENUPREFS MAGICMENU USB USBPREFS NETWORK NETPREFS "
-    "WIFI WIFIPREFS TASKMANAGER TASKMAN BLUETOOTH BTPREFS "
+    "WIFIPREFS TASKMANAGER TASKMAN BLUETOOTH BTPREFS "
     "JOYPAD CONTROLLER JOYPADPREFS SHARES SHAREPREFS NETANNOUNCE "
     "DEVICESETUP SETUPDEVICES X86APPS X64APPS "
     "MESA3D MESA3DPREFS OPENGL VULKAN WARP3D X11 XORG XAIX WAYLAND X11WAYLAND DISPLAYGFX GLES WEBGL INTERNET INTERNETPREFS BROWSER USERAGENT";

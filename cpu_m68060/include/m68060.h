@@ -490,6 +490,19 @@ void   m68060_exec_fline(m68060_cpu_t *cpu, uint16_t op);
 #define PV_USBSER_UNIT        0x30U /* RW: selected USB serial unit (0..3) */
 #define PV_USBSER_MAGIC_VAL   0x55534552U
 
+/* PV_WIFI ($FF013000): PCIe/USB Wi-Fi discovery, scan list & WPA1/WPA2 supplicant */
+#define PV_WIFI_BASE          0xFF013000U
+#define PV_WIFI_MAGIC         0x00U /* RO: 0x57494649 ("WIFI") */
+#define PV_WIFI_CMD           0x04U /* WO: 1=STATUS,2=SCAN,3=GET_AP,4=CONNECT,5=DISCONNECT,6=LOAD_FW */
+#define PV_WIFI_ARG0          0x08U /* RW: adapter index or AP index */
+#define PV_WIFI_BUF_PA        0x0CU /* RW: guest phys buffer */
+#define PV_WIFI_BUF_LEN       0x10U /* RW: buffer cap / input byte length */
+#define PV_WIFI_RES           0x14U /* RO: signed int32 result */
+#define PV_WIFI_DEV_CNT       0x18U /* RO: detected Wi-Fi adapter count */
+#define PV_WIFI_AP_CNT        0x1CU /* RO: discovered AP count */
+#define PV_WIFI_STATE         0x20U /* RO: wifi_state_t of adapter 0/ARG0 */
+#define PV_WIFI_MAGIC_VAL     0x57494649U
+
 void m68060_set_compat_profile(m68060_cpu_t *cpu, uint32_t profile);
 
 #ifdef __cplusplus

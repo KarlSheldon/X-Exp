@@ -196,6 +196,28 @@ int  wpa2_ccmp_decrypt(const uint8_t tk[16], const uint8_t nonce[13],
                        const uint8_t *ct, size_t ct_len,
                        const uint8_t mic[8], uint8_t *pt);
 
+#define WPA_AKM_SAE_SUITE 8U /* IEEE 802.11 suite type 8 (WPA3-Personal SAE) */
+
+typedef struct {
+    char         ssid[33];
+    uint8_t      channel;
+    bool         hidden;
+    bool         has_privacy;    /* 802.11 Capability Privacy bit (0x0010) */
+    bool         has_wpa1;
+    bool         has_wpa2;
+    bool         has_wpa3_sae;
+    bool         has_wep;        /* Privacy bit set with no WPA1/RSN IE */
+    wpa_ie_info_t wpa1_ie;
+    wpa_ie_info_t rsn_ie;
+    wpa_proto_t  best_proto;     /* Auto-negotiated: WPA2 > WPA1 > Open */
+    wpa_cipher_t best_pairwise;  /* CCMP > TKIP > NONE */
+    wpa_cipher_t best_group;
+} wpa_beacon_info_t;
+
+bool   wpa2_is_valid_psk(const char *passphrase);
+int    wpa_parse_beacon_ies(uint16_t cap_info, const uint8_t *ies, size_t ies_len,
+                            wpa_beacon_info_t *out);
+
 /* ==================== RSN (WPA2) & WPA1 Information Elements ==================== */
 size_t wpa_build_rsn_ie(uint8_t *out, size_t cap, wpa_cipher_t pairwise, wpa_cipher_t group);
 int    wpa_parse_rsn_ie(const uint8_t *ie, size_t ie_len, wpa_ie_info_t *out);

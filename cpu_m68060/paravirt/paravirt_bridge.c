@@ -5,6 +5,7 @@
 #include "mesa_bridge.h"
 #include "xexp_bridge.h"
 #include "amiga_chipset_hle.h"
+#include "wifi_drivers.h"
 
 /* Paravirtualized MC68060 -> x86_64 Microkernel Bridge ($FF000000 - $FFFFFFFF)
  * Allocates 68060 guest RAM + Kickstart 3.1 ROMs, wires all PV_* MMIO registers
@@ -55,6 +56,7 @@ typedef struct {
     uint32_t scan_arg0, scan_buf_pa, scan_len, scan_res;
     uint32_t x64_arg0, x64_arg1, x64_buf_pa, x64_len, x64_res;
     uint32_t usbser_unit, usbser_baud, usbser_line, usbser_buf_pa, usbser_len, usbser_arg0, usbser_res;
+    uint32_t wifi_arg0, wifi_buf_pa, wifi_buf_len, wifi_res;
     uint32_t mesa_buf_pa, mesa_zbuf_pa, mesa_pkt_pa, mesa_pkt_len;
     uint32_t mesa_arg0, mesa_arg1, mesa_arg2, mesa_arg3, mesa_arg4, mesa_arg5;
     uint32_t mesa_res;
@@ -323,6 +325,21 @@ static uint32_t pv_mmio_read(void *ctx, uint32_t paddr, int size) {
             case PV_USBSER_RX_CNT:   return (us && us->rx_count) ? us->rx_count(u) : 0U;
             case PV_USBSER_RX_AVAIL: return (us && us->rx_avail) ? us->rx_avail(u) : 0U;
             case PV_USBSER_UNIT:     return u;
+            default: return 0U;
+        }
+    } else if (page == PV_WIFI_BASE) {
+        switch (off) {
+            case PV_WIFI_MAGIC:   return PV_WIFI_MAGIC_VAL;
+            case PV_WIFI_ARG0:    return s->wifi_arg0;
+            case PV_WIFI_BUF_PA:  return s->wifi_buf_pa;
+            case PV_WIFI_BUF_LEN: return s->wifi_buf_len;
+            case PV_WIFI_RES:     return s->wifi_res;
+            case PV_WIFI_DEV_CNT: return (uint32_t)wifi_dev_count();
+            case PV_WIFI_AP_CNT:  return (uint32_t)wifi_scan_count();
+            case PV_WIFI_STATE: {
+                const wifi_dev_t *wd = wifi_get_dev((int)s->wifi_arg0);
+                return wd ? (uint32_t)wd->state : (uint32_t)WIFI_STATE_ABSENT;
+            }
             default: return 0U;
         }
     } else if (page == PV_MESA_BASE) {
@@ -1363,6 +1380,154 @@ static void pv_mmio_write(void *ctx, uint32_t paddr, int size, uint32_t val) {
                 } else {
                     s->usbser_res = 0xFFFFFFFFU;
                 }
+                break;
+            }
+            default: break;
+        }
+    } else if (page == PV_WIFI_BASE) {
+        switch (off) {
+            case PV_WIFI_ARG0:    s->wifi_arg0 = val; break;
+            case PV_WIFI_BUF_PA:  s->wifi_buf_pa = val; break;
+            case PV_WIFI_BUF_LEN: s->wifi_buf_len = val; break;
+            case PV_WIFI_CMD: {
+                bool sup = (g_cpu.sr & 0x2000U) != 0U;
+                uint32_t va = s->wifi_buf_pa;
+                uint32_t len = s->wifi_buf_len;
+                int32_t res = WIFI_ERR_BAD_ARG;
+                if (val == 1U) { /* GET_STATUS -> key=value text */
+                    wifi_status_t st;
+                    wifi_get_status((int)s->wifi_arg0, &st);
+                    char out[512];
+                    out[0] = '\0';
+                    ksnprintf(out, sizeof(out),
+                        "dev_count=%d\ndev_idx=%d\nbus=%d\nstate=%d\npresent=%d\n"
+                        "fw_loaded=%d\nrfkill=%d\nradio=%d\nconnected=%d\n"
+                        "fw_size=%u\nfw_tlvs=%u\nchannel=%u\nrssi=%d\nqual=%u\n"
+                        "proto=%d\npairwise=%d\ngroup=%d\nap_count=%d\nlast_err=%d\n"
+                        "name=%s\nhwid=%s\nfw_name=%s\nssid=%s\n"
+                        "bssid=%02X:%02X:%02X:%02X:%02X:%02X\nmsg=%s\n",
+                        st.dev_count, st.dev_idx, (int)st.bus, (int)st.state, st.present ? 1 : 0,
+                        st.fw_loaded ? 1 : 0, st.rfkill_hw ? 1 : 0, st.hw_radio_ready ? 1 : 0, st.connected ? 1 : 0,
+                        (unsigned)st.fw_size, (unsigned)st.fw_tlv_count, (unsigned)st.channel, (int)st.rssi_dbm, (unsigned)st.quality_pct,
+                        (int)st.active_proto, (int)st.active_pairwise, (int)st.active_group, st.ap_count, st.last_err,
+                        st.name, st.hwid, st.fw_name, st.ssid,
+                        st.bssid[0], st.bssid[1], st.bssid[2], st.bssid[3], st.bssid[4], st.bssid[5],
+                        st.last_msg);
+                    int n = (int)kstrlen(out);
+                    if ((uint32_t)n >= sizeof(out)) n = (int)sizeof(out) - 1;
+                    uint32_t cp = (len > 0U && (uint32_t)n + 1U > len) ? (len - 1U) : (uint32_t)n;
+                    uint32_t copied = 0U; int ok = (len > 0U) ? 1 : 0;
+                    while (ok && copied < cp + 1U) {
+                        uint32_t pgoff = (va + copied) & 0xFFFU;
+                        uint32_t seg = (cp + 1U) - copied;
+                        if (seg > 4096U - pgoff) seg = 4096U - pgoff;
+                        uint32_t pa = 0U; uint8_t *hp = NULL; bool mmio = false;
+                        if (m68060_translate(&g_cpu, va + copied, true, false, sup, &pa, &hp, &mmio) && !mmio && hp) {
+                            for (uint32_t i = 0; i < seg; i++) hp[i] = (copied + i < cp) ? (uint8_t)out[copied + i] : 0U;
+                        } else if ((uint64_t)(va + copied) + seg <= s->ram_size) {
+                            for (uint32_t i = 0; i < seg; i++) s->ram[va + copied + i] = (copied + i < cp) ? (uint8_t)out[copied + i] : 0U;
+                        } else { ok = 0; break; }
+                        copied += seg;
+                    }
+                    res = ok ? (int32_t)cp : WIFI_ERR_BAD_ARG;
+                } else if (val == 2U) { /* SCAN */
+                    res = (int32_t)wifi_scan_start((int)s->wifi_arg0);
+                } else if (val == 3U) { /* GET_AP -> key=value text */
+                    const wifi_ap_t *ap = wifi_scan_get((int)s->wifi_arg0);
+                    if (!ap) {
+                        res = WIFI_ERR_AP_NOT_FOUND;
+                    } else {
+                        char out[320];
+                        out[0] = '\0';
+                        ksnprintf(out, sizeof(out),
+                            "ssid=%s\nbssid=%02X:%02X:%02X:%02X:%02X:%02X\n"
+                            "channel=%u\nrssi=%d\nqual=%u\nhidden=%d\n"
+                            "wpa1=%d\nwpa2=%d\nwep=%d\nwpa3=%d\n"
+                            "proto=%d\npairwise=%d\ngroup=%d\nsec=%s\n",
+                            ap->ssid, ap->bssid[0], ap->bssid[1], ap->bssid[2],
+                            ap->bssid[3], ap->bssid[4], ap->bssid[5],
+                            (unsigned)ap->channel, (int)ap->rssi_dbm, (unsigned)ap->quality_pct,
+                            ap->hidden ? 1 : 0, ap->has_wpa1 ? 1 : 0, ap->has_wpa2 ? 1 : 0,
+                            ap->has_wep ? 1 : 0, ap->has_wpa3 ? 1 : 0,
+                            (int)ap->best_proto, (int)ap->pairwise, (int)ap->group, ap->sec_label);
+                        int n = (int)kstrlen(out);
+                        if ((uint32_t)n >= sizeof(out)) n = (int)sizeof(out) - 1;
+                        uint32_t cp = (len > 0U && (uint32_t)n + 1U > len) ? (len - 1U) : (uint32_t)n;
+                        uint32_t copied = 0U; int ok = (len > 0U) ? 1 : 0;
+                        while (ok && copied < cp + 1U) {
+                            uint32_t pgoff = (va + copied) & 0xFFFU;
+                            uint32_t seg = (cp + 1U) - copied;
+                            if (seg > 4096U - pgoff) seg = 4096U - pgoff;
+                            uint32_t pa = 0U; uint8_t *hp = NULL; bool mmio = false;
+                            if (m68060_translate(&g_cpu, va + copied, true, false, sup, &pa, &hp, &mmio) && !mmio && hp) {
+                                for (uint32_t i = 0; i < seg; i++) hp[i] = (copied + i < cp) ? (uint8_t)out[copied + i] : 0U;
+                            } else if ((uint64_t)(va + copied) + seg <= s->ram_size) {
+                                for (uint32_t i = 0; i < seg; i++) s->ram[va + copied + i] = (copied + i < cp) ? (uint8_t)out[copied + i] : 0U;
+                            } else { ok = 0; break; }
+                            copied += seg;
+                        }
+                        res = ok ? (int32_t)cp : WIFI_ERR_BAD_ARG;
+                    }
+                } else if (val == 4U) { /* CONNECT: buf = "ssid\npsk\nsec_mode\n" */
+                    char req[256];
+                    uint32_t want = (len < sizeof(req) - 1U) ? len : (uint32_t)(sizeof(req) - 1U);
+                    uint32_t copied = 0U; int ok = 1;
+                    while (copied < want) {
+                        uint32_t pgoff = (va + copied) & 0xFFFU;
+                        uint32_t seg = want - copied;
+                        if (seg > 4096U - pgoff) seg = 4096U - pgoff;
+                        uint32_t pa = 0U; uint8_t *hp = NULL; bool mmio = false;
+                        if (m68060_translate(&g_cpu, va + copied, false, false, sup, &pa, &hp, &mmio) && !mmio && hp) {
+                            kmemcpy(req + copied, hp, seg);
+                        } else if ((uint64_t)(va + copied) + seg <= s->ram_size) {
+                            kmemcpy(req + copied, s->ram + va + copied, seg);
+                        } else { ok = 0; break; }
+                        copied += seg;
+                    }
+                    if (ok) {
+                        req[want] = '\0';
+                        char ssid[33], psk[65];
+                        ssid[0] = '\0'; psk[0] = '\0';
+                        int sec = 0;
+                        const char *p = req;
+                        size_t k = 0;
+                        while (*p && *p != '\n' && k + 1U < sizeof(ssid)) ssid[k++] = *p++;
+                        ssid[k] = '\0'; if (*p == '\n') p++;
+                        k = 0;
+                        while (*p && *p != '\n' && k + 1U < sizeof(psk)) psk[k++] = *p++;
+                        psk[k] = '\0'; if (*p == '\n') p++;
+                        if (*p >= '0' && *p <= '9') sec = (int)(*p - '0');
+                        res = (int32_t)wifi_connect((int)s->wifi_arg0, ssid, psk, (wifi_sec_mode_t)sec);
+                    }
+                } else if (val == 5U) { /* DISCONNECT */
+                    res = (int32_t)wifi_disconnect((int)s->wifi_arg0);
+                } else if (val == 6U) { /* LOAD_FW (up to 4 MiB) */
+                    static uint8_t *s_fw_buf = NULL;
+                    static uint32_t s_fw_cap = 0U;
+                    if (len >= 16U && len <= 4U * 1024U * 1024U) {
+                        if (len > s_fw_cap) {
+                            uint8_t *nb = (uint8_t *)kmalloc(len);
+                            if (nb) { s_fw_buf = nb; s_fw_cap = len; }
+                        }
+                        if (s_fw_buf && s_fw_cap >= len) {
+                            uint32_t copied = 0U; int ok = 1;
+                            while (copied < len) {
+                                uint32_t pgoff = (va + copied) & 0xFFFU;
+                                uint32_t seg = len - copied;
+                                if (seg > 4096U - pgoff) seg = 4096U - pgoff;
+                                uint32_t pa = 0U; uint8_t *hp = NULL; bool mmio = false;
+                                if (m68060_translate(&g_cpu, va + copied, false, false, sup, &pa, &hp, &mmio) && !mmio && hp) {
+                                    kmemcpy(s_fw_buf + copied, hp, seg);
+                                } else if ((uint64_t)(va + copied) + seg <= s->ram_size) {
+                                    kmemcpy(s_fw_buf + copied, s->ram + va + copied, seg);
+                                } else { ok = 0; break; }
+                                copied += seg;
+                            }
+                            if (ok) res = (int32_t)wifi_load_firmware((int)s->wifi_arg0, s_fw_buf, len);
+                        }
+                    }
+                }
+                s->wifi_res = (uint32_t)res;
                 break;
             }
             default: break;

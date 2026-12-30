@@ -2618,4 +2618,284 @@ void bsd_int_get_counts(uint32_t *rx_bytes, uint32_t *tx_bytes,
     if (tx_pkts)  *tx_pkts  = g_net.tx_pkts;
 }
 
+/* ==================== Guest Wi-Fi Bridge & CLI (KPV_WIFI_BASE) ==================== */
+static void wifi_kv_parse_line(const char *line, char *key, size_t kcap, const char **val) {
+    size_t k = 0;
+    while (*line && *line != '=' && k + 1U < kcap) key[k++] = *line++;
+    key[k] = '\0';
+    *val = (*line == '=') ? (line + 1) : "";
+}
+
+static void wifi_copy_str(char *dst, size_t cap, const char *src) {
+    if (!dst || cap == 0) return;
+    size_t i = 0;
+    if (src) {
+        while (src[i] && i + 1U < cap) { dst[i] = src[i]; i++; }
+    }
+    dst[i] = '\0';
+}
+
+int k68_wifi_get_status(int dev_idx, k68_wifi_status_t *out) {
+    if (!out) return -1;
+    k68_memset(out, 0, sizeof(*out));
+    out->dev_idx = -1;
+#ifdef K68_NET_HOST_TEST
+    (void)dev_idx;
+    wifi_copy_str(out->msg, sizeof(out->msg), "Wi-Fi unavailable in host unit test.");
+    return -1;
+#else
+    if (pv_r32(KPV_WIFI_BASE + KPV_WIFI_MAGIC) != KPV_WIFI_MAGIC_VAL) {
+        wifi_copy_str(out->msg, sizeof(out->msg), "Wi-Fi paravirt bridge not present.");
+        return -1;
+    }
+    static char s_wbuf[512];
+    k68_memset(s_wbuf, 0, sizeof(s_wbuf));
+    pv_w32(KPV_WIFI_BASE + KPV_WIFI_ARG0, (uint32_t)(dev_idx < 0 ? 0 : dev_idx));
+    pv_w32(KPV_WIFI_BASE + KPV_WIFI_BUF_PA, k68_pv_buf_to_pa(s_wbuf));
+    pv_w32(KPV_WIFI_BASE + KPV_WIFI_BUF_LEN, (uint32_t)sizeof(s_wbuf));
+    pv_w32(KPV_WIFI_BASE + KPV_WIFI_CMD, 1U);
+    int32_t res = (int32_t)pv_r32(KPV_WIFI_BASE + KPV_WIFI_RES);
+    if (res < 0) return (int)res;
+
+    char *p = s_wbuf;
+    while (*p) {
+        char line[160]; size_t k = 0;
+        while (*p && *p != '\n' && k + 1U < sizeof(line)) line[k++] = *p++;
+        if (*p == '\n') p++;
+        line[k] = '\0';
+        char key[32]; const char *val = "";
+        wifi_kv_parse_line(line, key, sizeof(key), &val);
+        if (k68_strcmp(key, "dev_count") == 0) out->dev_count = k68_atoi(val);
+        else if (k68_strcmp(key, "dev_idx") == 0) out->dev_idx = k68_atoi(val);
+        else if (k68_strcmp(key, "bus") == 0) out->bus = k68_atoi(val);
+        else if (k68_strcmp(key, "state") == 0) out->state = k68_atoi(val);
+        else if (k68_strcmp(key, "present") == 0) out->present = (k68_atoi(val) != 0);
+        else if (k68_strcmp(key, "fw_loaded") == 0) out->fw_loaded = (k68_atoi(val) != 0);
+        else if (k68_strcmp(key, "rfkill") == 0) out->rfkill_hw = (k68_atoi(val) != 0);
+        else if (k68_strcmp(key, "radio") == 0) out->radio_ready = (k68_atoi(val) != 0);
+        else if (k68_strcmp(key, "connected") == 0) out->connected = (k68_atoi(val) != 0);
+        else if (k68_strcmp(key, "fw_size") == 0) out->fw_size = (uint32_t)k68_atoi(val);
+        else if (k68_strcmp(key, "fw_tlvs") == 0) out->fw_tlvs = (uint32_t)k68_atoi(val);
+        else if (k68_strcmp(key, "channel") == 0) out->channel = (uint8_t)k68_atoi(val);
+        else if (k68_strcmp(key, "rssi") == 0) out->rssi_dbm = (int8_t)k68_atoi(val);
+        else if (k68_strcmp(key, "qual") == 0) out->quality_pct = (uint8_t)k68_atoi(val);
+        else if (k68_strcmp(key, "proto") == 0) out->proto = (uint8_t)k68_atoi(val);
+        else if (k68_strcmp(key, "pairwise") == 0) out->pairwise = (uint8_t)k68_atoi(val);
+        else if (k68_strcmp(key, "group") == 0) out->group = (uint8_t)k68_atoi(val);
+        else if (k68_strcmp(key, "ap_count") == 0) out->ap_count = k68_atoi(val);
+        else if (k68_strcmp(key, "last_err") == 0) out->last_err = k68_atoi(val);
+        else if (k68_strcmp(key, "name") == 0) wifi_copy_str(out->name, sizeof(out->name), val);
+        else if (k68_strcmp(key, "hwid") == 0) wifi_copy_str(out->hwid, sizeof(out->hwid), val);
+        else if (k68_strcmp(key, "fw_name") == 0) wifi_copy_str(out->fw_name, sizeof(out->fw_name), val);
+        else if (k68_strcmp(key, "ssid") == 0) wifi_copy_str(out->ssid, sizeof(out->ssid), val);
+        else if (k68_strcmp(key, "bssid") == 0) wifi_copy_str(out->bssid, sizeof(out->bssid), val);
+        else if (k68_strcmp(key, "msg") == 0) wifi_copy_str(out->msg, sizeof(out->msg), val);
+    }
+    return 0;
+#endif
+}
+
+int k68_wifi_load_firmware_from_sys(int dev_idx, const char *fw_name) {
+#ifdef K68_NET_HOST_TEST
+    (void)dev_idx; (void)fw_name;
+    return -1;
+#else
+    if (!fw_name || !fw_name[0]) return -1;
+    if (pv_r32(KPV_WIFI_BASE + KPV_WIFI_MAGIC) != KPV_WIFI_MAGIC_VAL) return -1;
+    char path[160];
+    k68_snprintf(path, sizeof(path), "/sys/Devs/Firmware/%s", fw_name);
+    fs_stat_t fst;
+    k68_memset(&fst, 0, sizeof(fst));
+    if (vfs_stat(path, &fst) != 0 || fst.size < 16U || fst.size > 4U * 1024U * 1024U) {
+        return -2;
+    }
+    uint8_t *buf = (uint8_t *)k68_malloc((uint32_t)fst.size);
+    if (!buf) return -2;
+    uint32_t len = 0;
+    if (vfs_read_all(path, buf, (uint32_t)fst.size, &len) != 0 || len < 16U) {
+        k68_free(buf);
+        return -2;
+    }
+    pv_w32(KPV_WIFI_BASE + KPV_WIFI_ARG0, (uint32_t)(dev_idx < 0 ? 0 : dev_idx));
+    pv_w32(KPV_WIFI_BASE + KPV_WIFI_BUF_PA, k68_pv_buf_to_pa(buf));
+    pv_w32(KPV_WIFI_BASE + KPV_WIFI_BUF_LEN, len);
+    pv_w32(KPV_WIFI_BASE + KPV_WIFI_CMD, 6U);
+    int32_t res = (int32_t)pv_r32(KPV_WIFI_BASE + KPV_WIFI_RES);
+    k68_free(buf);
+    return (int)res;
+#endif
+}
+
+int k68_wifi_scan(int dev_idx) {
+#ifdef K68_NET_HOST_TEST
+    (void)dev_idx; return -1;
+#else
+    if (pv_r32(KPV_WIFI_BASE + KPV_WIFI_MAGIC) != KPV_WIFI_MAGIC_VAL) return -1;
+    k68_wifi_status_t st;
+    if (k68_wifi_get_status(dev_idx, &st) == 0 && st.present && !st.fw_loaded && st.fw_name[0]) {
+        (void)k68_wifi_load_firmware_from_sys(dev_idx, st.fw_name);
+    }
+    pv_w32(KPV_WIFI_BASE + KPV_WIFI_ARG0, (uint32_t)(dev_idx < 0 ? 0 : dev_idx));
+    pv_w32(KPV_WIFI_BASE + KPV_WIFI_CMD, 2U);
+    return (int)(int32_t)pv_r32(KPV_WIFI_BASE + KPV_WIFI_RES);
+#endif
+}
+
+int k68_wifi_get_ap(int ap_idx, k68_wifi_ap_t *out) {
+    if (!out) return -1;
+    k68_memset(out, 0, sizeof(*out));
+#ifdef K68_NET_HOST_TEST
+    (void)ap_idx; return -1;
+#else
+    if (pv_r32(KPV_WIFI_BASE + KPV_WIFI_MAGIC) != KPV_WIFI_MAGIC_VAL) return -1;
+    static char s_apbuf[320];
+    k68_memset(s_apbuf, 0, sizeof(s_apbuf));
+    pv_w32(KPV_WIFI_BASE + KPV_WIFI_ARG0, (uint32_t)(ap_idx < 0 ? 0 : ap_idx));
+    pv_w32(KPV_WIFI_BASE + KPV_WIFI_BUF_PA, k68_pv_buf_to_pa(s_apbuf));
+    pv_w32(KPV_WIFI_BASE + KPV_WIFI_BUF_LEN, (uint32_t)sizeof(s_apbuf));
+    pv_w32(KPV_WIFI_BASE + KPV_WIFI_CMD, 3U);
+    int32_t res = (int32_t)pv_r32(KPV_WIFI_BASE + KPV_WIFI_RES);
+    if (res < 0) return (int)res;
+
+    char *p = s_apbuf;
+    while (*p) {
+        char line[128]; size_t k = 0;
+        while (*p && *p != '\n' && k + 1U < sizeof(line)) line[k++] = *p++;
+        if (*p == '\n') p++;
+        line[k] = '\0';
+        char key[32]; const char *val = "";
+        wifi_kv_parse_line(line, key, sizeof(key), &val);
+        if (k68_strcmp(key, "ssid") == 0) wifi_copy_str(out->ssid, sizeof(out->ssid), val);
+        else if (k68_strcmp(key, "bssid") == 0) wifi_copy_str(out->bssid, sizeof(out->bssid), val);
+        else if (k68_strcmp(key, "channel") == 0) out->channel = (uint8_t)k68_atoi(val);
+        else if (k68_strcmp(key, "rssi") == 0) out->rssi_dbm = (int8_t)k68_atoi(val);
+        else if (k68_strcmp(key, "qual") == 0) out->quality_pct = (uint8_t)k68_atoi(val);
+        else if (k68_strcmp(key, "hidden") == 0) out->hidden = (k68_atoi(val) != 0);
+        else if (k68_strcmp(key, "wpa1") == 0) out->has_wpa1 = (k68_atoi(val) != 0);
+        else if (k68_strcmp(key, "wpa2") == 0) out->has_wpa2 = (k68_atoi(val) != 0);
+        else if (k68_strcmp(key, "wep") == 0) out->has_wep = (k68_atoi(val) != 0);
+        else if (k68_strcmp(key, "wpa3") == 0) out->has_wpa3 = (k68_atoi(val) != 0);
+        else if (k68_strcmp(key, "proto") == 0) out->best_proto = (uint8_t)k68_atoi(val);
+        else if (k68_strcmp(key, "pairwise") == 0) out->pairwise = (uint8_t)k68_atoi(val);
+        else if (k68_strcmp(key, "group") == 0) out->group = (uint8_t)k68_atoi(val);
+        else if (k68_strcmp(key, "sec") == 0) wifi_copy_str(out->sec_label, sizeof(out->sec_label), val);
+    }
+    return 0;
+#endif
+}
+
+int k68_wifi_connect(int dev_idx, const char *ssid, const char *psk, int sec_mode) {
+#ifdef K68_NET_HOST_TEST
+    (void)dev_idx; (void)ssid; (void)psk; (void)sec_mode; return -1;
+#else
+    if (!ssid || !ssid[0]) return -9;
+    if (pv_r32(KPV_WIFI_BASE + KPV_WIFI_MAGIC) != KPV_WIFI_MAGIC_VAL) return -1;
+    k68_wifi_status_t st;
+    if (k68_wifi_get_status(dev_idx, &st) == 0 && st.present && !st.fw_loaded && st.fw_name[0]) {
+        (void)k68_wifi_load_firmware_from_sys(dev_idx, st.fw_name);
+    }
+    static char s_req[256];
+    int n = k68_snprintf(s_req, sizeof(s_req), "%s\n%s\n%d\n", ssid, psk ? psk : "", sec_mode);
+    if (n <= 0) return -9;
+    pv_w32(KPV_WIFI_BASE + KPV_WIFI_ARG0, (uint32_t)(dev_idx < 0 ? 0 : dev_idx));
+    pv_w32(KPV_WIFI_BASE + KPV_WIFI_BUF_PA, k68_pv_buf_to_pa(s_req));
+    pv_w32(KPV_WIFI_BASE + KPV_WIFI_BUF_LEN, (uint32_t)n);
+    pv_w32(KPV_WIFI_BASE + KPV_WIFI_CMD, 4U);
+    return (int)(int32_t)pv_r32(KPV_WIFI_BASE + KPV_WIFI_RES);
+#endif
+}
+
+int k68_wifi_disconnect(int dev_idx) {
+#ifdef K68_NET_HOST_TEST
+    (void)dev_idx; return -1;
+#else
+    if (pv_r32(KPV_WIFI_BASE + KPV_WIFI_MAGIC) != KPV_WIFI_MAGIC_VAL) return -1;
+    pv_w32(KPV_WIFI_BASE + KPV_WIFI_ARG0, (uint32_t)(dev_idx < 0 ? 0 : dev_idx));
+    pv_w32(KPV_WIFI_BASE + KPV_WIFI_CMD, 5U);
+    return (int)(int32_t)pv_r32(KPV_WIFI_BASE + KPV_WIFI_RES);
+#endif
+}
+
+int cmd_wifi(const char *args) {
+#ifdef K68_NET_HOST_TEST
+    (void)args; return 0;
+#else
+    const char *p = args ? args : "";
+    char sub[32] = "", a1[64] = "", a2[65] = "", a3[16] = "";
+    ntok(&p, sub, sizeof(sub));
+    if (!sub[0] || k68_stricmp(sub, "STATUS") == 0) {
+        k68_wifi_status_t st;
+        if (k68_wifi_get_status(0, &st) != 0) {
+            kcon_printf("WiFi: %s\n", st.msg[0] ? st.msg : "unavailable");
+            return 10;
+        }
+        kcon_printf("WiFi Adapters: %d  |  Scanned APs: %d\n", st.dev_count, st.ap_count);
+        if (st.present) {
+            kcon_printf("  Adapter: %s (%s)\n", st.name, st.hwid);
+            kcon_printf("  Firmware: %s (%s)\n", st.fw_name, st.fw_loaded ? "loaded" : "missing in SYS:Devs/Firmware/");
+            kcon_printf("  RF-Kill: %s  |  State: %s\n",
+                        st.rfkill_hw ? "BLOCKED" : "OFF",
+                        st.connected ? "CONNECTED" : (st.state == 8 ? "FAILED" : "IDLE"));
+            if (st.connected) {
+                kcon_printf("  SSID: %s  BSSID: %s  Ch %u  Signal %u%% (%d dBm)\n",
+                            st.ssid, st.bssid, (unsigned)st.channel, (unsigned)st.quality_pct, (int)st.rssi_dbm);
+            }
+        }
+        kcon_printf("  Status: %s\n", st.msg);
+        return 0;
+    }
+    if (k68_stricmp(sub, "SCAN") == 0 || k68_stricmp(sub, "SEARCH") == 0 || k68_stricmp(sub, "LIST") == 0) {
+        int rc = k68_wifi_scan(0);
+        k68_wifi_status_t st;
+        k68_wifi_get_status(0, &st);
+        if (rc < 0) {
+            kcon_printf("WiFi Scan: %s\n", st.msg);
+            if (st.ap_count == 0) return 10;
+        }
+        kcon_printf("Idx  Signal        Ch  Security     BSSID              SSID\n");
+        for (int i = 0; i < st.ap_count; i++) {
+            k68_wifi_ap_t ap;
+            if (k68_wifi_get_ap(i, &ap) != 0) continue;
+            kcon_printf("%2d   %3u%% (%4d)  %2u  %-11s  %s  %s\n",
+                        i, (unsigned)ap.quality_pct, (int)ap.rssi_dbm,
+                        (unsigned)ap.channel, ap.sec_label, ap.bssid,
+                        ap.hidden ? "<hidden>" : ap.ssid);
+        }
+        if (st.ap_count == 0) kcon_puts("  (no access points found)\n");
+        return 0;
+    }
+    if (k68_stricmp(sub, "CONNECT") == 0) {
+        ntok(&p, a1, sizeof(a1));
+        ntok(&p, a2, sizeof(a2));
+        ntok(&p, a3, sizeof(a3));
+        if (!a1[0]) {
+            kcon_puts("Usage: WiFi CONNECT <ssid> [password] [AUTO|WPA2|WPA1|MIXED|OPEN]\n");
+            return 10;
+        }
+        int sec = K68_WIFI_SEC_AUTO;
+        if (a3[0]) {
+            if (k68_stricmp(a3, "WPA2") == 0) sec = K68_WIFI_SEC_WPA2_PSK;
+            else if (k68_stricmp(a3, "WPA1") == 0 || k68_stricmp(a3, "WPA") == 0) sec = K68_WIFI_SEC_WPA1_PSK;
+            else if (k68_stricmp(a3, "MIXED") == 0) sec = K68_WIFI_SEC_WPA_MIXED;
+            else if (k68_stricmp(a3, "OPEN") == 0) sec = K68_WIFI_SEC_OPEN;
+        }
+        int rc = k68_wifi_connect(0, a1, a2, sec);
+        k68_wifi_status_t st;
+        k68_wifi_get_status(0, &st);
+        kcon_printf("WiFi: %s\n", st.msg);
+        return (rc == 0) ? 0 : 10;
+    }
+    if (k68_stricmp(sub, "DISCONNECT") == 0 || k68_stricmp(sub, "OFF") == 0) {
+        int rc = k68_wifi_disconnect(0);
+        k68_wifi_status_t st;
+        k68_wifi_get_status(0, &st);
+        kcon_printf("WiFi: %s\n", st.msg);
+        return (rc == 0) ? 0 : 10;
+    }
+    kcon_puts("Usage: WiFi [STATUS | SCAN | LIST | CONNECT <ssid> [psk] [AUTO|WPA2|WPA1|MIXED|OPEN] | DISCONNECT]\n");
+    return 10;
+#endif
+}
+
+
 
