@@ -159,15 +159,34 @@ int main(int argc, char **argv) {
     rc = run_cmd_capture(cmd, out, sizeof(out));
     CHECK(rc == 0 && strstr(out, "fn greet") != NULL && strstr(out, "Hello World") != NULL, "rustdoc extracts docs");
 
-    /* 4i. Cargo end-to-end */
+    /* 4i. Compile, run, and unit-test amiga_68060_demo.rs */
+    CHECK(rs_help_find_topic("amiga68k") >= 0, "amiga68k help topic exists");
+    snprintf(cmd, sizeof(cmd),
+             "RUSTC_CC=cc RUSTC_INCLUDE=%s RUSTC_LIB=%s %s -o /tmp/rs_t_a68 %s/apps/airustide/examples/amiga_68060_demo.rs && /tmp/rs_t_a68",
+             r_inc, r_lib, rustc, repo);
+    rc = run_cmd_capture(cmd, out, sizeof(out));
+    CHECK(rc == 0 && strstr(out, "CPU  :") != NULL && strstr(out, "GPU  :") != NULL &&
+          strstr(out, "Hello from Rust 68060!") != NULL && strstr(out, "RATE : 22050") != NULL,
+          "amiga_68060_demo.rs compiles & runs");
+
+    snprintf(cmd, sizeof(cmd),
+             "RUSTC_CC=cc RUSTC_INCLUDE=%s RUSTC_LIB=%s %s --test -o /tmp/rs_t_a68u %s/apps/airustide/examples/amiga_68060_demo.rs && /tmp/rs_t_a68u",
+             r_inc, r_lib, rustc, repo);
+    rc = run_cmd_capture(cmd, out, sizeof(out));
+    CHECK(rc == 0 && strstr(out, "test result: ok. 1 passed; 0 failed") != NULL,
+          "amiga_68060_demo.rs --test passes");
+
+    /* 4j. Cargo end-to-end */
     snprintf(cmd, sizeof(cmd),
              "rm -rf /tmp/rs_cargo_proj && CARGO_RUSTC=%s RUSTC_CC=cc RUSTC_INCLUDE=%s RUSTC_LIB=%s "
              "sh -c '%s new /tmp/rs_cargo_proj && cd /tmp/rs_cargo_proj && %s check && %s run && %s test && %s tree'",
              rustc, r_inc, r_lib, cargo, cargo, cargo, cargo, cargo);
     rc = run_cmd_capture(cmd, out, sizeof(out));
     CHECK(rc == 0 && strstr(out, "Hello from Rust on AmI x64!") != NULL &&
-          strstr(out, "test result: ok.") != NULL && strstr(out, "serde_json") != NULL,
-          "cargo new/check/run/test/tree passes");
+          strstr(out, "test result: ok.") != NULL && strstr(out, "serde_json") != NULL &&
+          strstr(out, "amiga_sys") != NULL && strstr(out, "amiga_gfx") != NULL &&
+          strstr(out, "amiga_sound") != NULL,
+          "cargo new/check/run/test/tree passes with amiga_sys/gfx/sound");
 
     printf("airustide_and_rustc_suite: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;

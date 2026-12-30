@@ -213,6 +213,9 @@ if(BUILD_HOST_TESTS)
     add_test(NAME airustide_and_rustc_suite
              COMMAND test_rust_ide ${CMAKE_SOURCE_DIR} $<TARGET_FILE:rustc_host> $<TARGET_FILE:cargo_host>)
 
+    add_test(NAME amiga_py_wheels_suite
+             COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/tests/aipyide/test_amiga_wheels.py ${CMAKE_SOURCE_DIR})
+
     add_executable(elf2hunk ndk/tools/elf2hunk.c)
     add_executable(flexcat ndk/tools/flexcat.c)
     if(UNIX)
@@ -1999,17 +2002,65 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
         )
         add_custom_target(aipyide_m68k ALL DEPENDS ${AIPYIDE_BIN})
 
+        set(AMIGA_BRIDGE_SO ${CMAKE_BINARY_DIR}/libamiga_bridge.so)
+        add_custom_command(
+            OUTPUT ${AMIGA_BRIDGE_SO}
+            COMMAND ${M68K_GCC} -m68060 -Os -g0 -std=gnu11 -Wall -fPIC -shared
+                    -U_TIME_BITS -U_FILE_OFFSET_BITS -U_FORTIFY_SOURCE
+                    -D__AMIGAOS68K_POSIX__
+                    --sysroot=${AW_SYSROOT}
+                    -B${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/lib
+                    -Wl,-soname,libamiga_bridge.so
+                    -isystem ${AW_SYSROOT}/usr/include
+                    -I${CMAKE_SOURCE_DIR}/ndk/include_ext
+                    ${CMAKE_SOURCE_DIR}/ndk/libamiga/amiga_elf_bridge.c
+                    -o ${AMIGA_BRIDGE_SO}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AMIGA_BRIDGE_SO} ${AMIGA_BRIDGE_SO}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AMIGA_BRIDGE_SO}.unstripped
+            DEPENDS ${CMAKE_SOURCE_DIR}/ndk/libamiga/amiga_elf_bridge.c
+                    ${CMAKE_SOURCE_DIR}/ndk/include_ext/amigaos68k/amiga_lvo.h
+        )
+        add_custom_target(amiga_bridge_so ALL DEPENDS ${AMIGA_BRIDGE_SO})
+
+        set(AMIGA_PY_NATIVE_DEP "")
+        if(EXISTS "${AW_SYSROOT}/usr/include/python3.12/Python.h")
+            set(AMIGA_PY_NATIVE_SO ${CMAKE_BINARY_DIR}/_amiga_native.cpython-312-m68k-linux-gnu.so)
+            add_custom_command(
+                OUTPUT ${AMIGA_PY_NATIVE_SO}
+                COMMAND ${M68K_GCC} -m68060 -Os -g0 -std=gnu11 -Wall -Wno-unused-function -fPIC -shared
+                        -U_TIME_BITS -U_FILE_OFFSET_BITS -U_FORTIFY_SOURCE
+                        -D__AMIGAOS68K_POSIX__
+                        --sysroot=${AW_SYSROOT}
+                        -B${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/lib
+                        -isystem ${AW_SYSROOT}/usr/include
+                        -I${AW_SYSROOT}/usr/include/python3.12
+                        -I${CMAKE_SOURCE_DIR}/ndk/include_ext
+                        ${CMAKE_SOURCE_DIR}/python/amiga_wheels/_amiga_native.c
+                        ${CMAKE_SOURCE_DIR}/ndk/libamiga/amiga_elf_bridge.c
+                        -o ${AMIGA_PY_NATIVE_SO}.unstripped
+                COMMAND ${M68K_STRIP} --strip-unneeded -o ${AMIGA_PY_NATIVE_SO} ${AMIGA_PY_NATIVE_SO}.unstripped
+                COMMAND ${CMAKE_COMMAND} -E remove -f ${AMIGA_PY_NATIVE_SO}.unstripped
+                DEPENDS ${CMAKE_SOURCE_DIR}/python/amiga_wheels/_amiga_native.c
+                        ${CMAKE_SOURCE_DIR}/ndk/libamiga/amiga_elf_bridge.c
+                        ${CMAKE_SOURCE_DIR}/ndk/include_ext/amigaos68k/amiga_lvo.h
+            )
+            add_custom_target(amiga_py_native_so ALL DEPENDS ${AMIGA_PY_NATIVE_SO})
+            set(AMIGA_PY_NATIVE_DEP ${AMIGA_PY_NATIVE_SO})
+        endif()
+
         set(RUST_STD_LIB ${CMAKE_BINARY_DIR}/librust_std.a)
         add_custom_command(
             OUTPUT ${RUST_STD_LIB}
             COMMAND ${M68K_GCC} ${AW_C_FLAGS} -Wno-unused-function
                     -I${CMAKE_SOURCE_DIR}/rust/runtime
+                    -I${CMAKE_SOURCE_DIR}/ndk/include_ext
                     -c ${CMAKE_SOURCE_DIR}/rust/runtime/rust_std.c
                     -o ${CMAKE_BINARY_DIR}/rust_std_m68k.o
             COMMAND ${M68K_AR} rcs ${RUST_STD_LIB} ${CMAKE_BINARY_DIR}/rust_std_m68k.o
             COMMAND ${CMAKE_COMMAND} -E remove -f ${CMAKE_BINARY_DIR}/rust_std_m68k.o
             DEPENDS ${CMAKE_SOURCE_DIR}/rust/runtime/rust_std.h
                     ${CMAKE_SOURCE_DIR}/rust/runtime/rust_std.c
+                    ${CMAKE_SOURCE_DIR}/ndk/include_ext/amigaos68k/amiga_lvo.h
         )
         add_custom_target(rust_std_m68k ALL DEPENDS ${RUST_STD_LIB})
 
@@ -2223,7 +2274,7 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
     add_custom_command(
         OUTPUT ${USB_IMG}
         COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/image/mkusbimg.py ${CMAKE_BINARY_DIR} ${USB_IMG} ${SYSROOT_ARG}
-        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${AMINET_LIBS_TEST} ${AMINET_LIBS_WAVE3_TEST} ${WAVE3_DEV_TEST} ${PORT_REDIR_TEST} ${AMINET_DEV_HANDLER_TEST} ${AMINET_LIB_DEPS} ${REDIR_DEV_DEPS} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} ${AMIGAWEB_BIN} ${AERION_BIN} ${CLIPMAN_BIN} ${CLIPPREFS_BIN} ${AIPYIDE_BIN} ${RUST_STD_LIB} ${RUSTC_BIN} ${CARGO_BIN} ${AIRUSTIDE_BIN} ${GDRIVED_BIN} ${BP7_RTL_AMIGA} ${BP7_RTL_POSIX} ${BP7_SDK_AMIGA} ${BP7_SDK_POSIX} ${BPC_BIN} ${BP_IDE_BIN} ${AMIGAWORK_BINS} fs_host_tool image/mkusbimg.py image/build_wb_assets.py
+        DEPENDS ${BOOTX64_EFI} ${UKERNEL_ELF} ${SAMPLE_KMOD} ${GFX_KMOD} ${AC97_KMOD} ${PRN_KMOD} ${KS_ROM} ${KS_EXT} ${HUNK_TEST} ${WB_LVO_TEST} ${BSD_LVO_TEST} ${AMIGA32_LVO_TEST} ${REXX_LVO_TEST} ${REXX_CLASS_TEST} ${SETCPU_TEST} ${AMINET_LIBS_TEST} ${AMINET_LIBS_WAVE3_TEST} ${WAVE3_DEV_TEST} ${PORT_REDIR_TEST} ${AMINET_DEV_HANDLER_TEST} ${AMINET_LIB_DEPS} ${REDIR_DEV_DEPS} ${POSIX_ELF} ${GLIBC_TEST_DEPS} ${NDK_STAMP} ${AMIGAWEB_BIN} ${AERION_BIN} ${CLIPMAN_BIN} ${CLIPPREFS_BIN} ${AIPYIDE_BIN} ${AMIGA_BRIDGE_SO} ${AMIGA_PY_NATIVE_DEP} ${RUST_STD_LIB} ${RUSTC_BIN} ${CARGO_BIN} ${AIRUSTIDE_BIN} ${GDRIVED_BIN} ${BP7_RTL_AMIGA} ${BP7_RTL_POSIX} ${BP7_SDK_AMIGA} ${BP7_SDK_POSIX} ${BPC_BIN} ${BP_IDE_BIN} ${AMIGAWORK_BINS} fs_host_tool image/mkusbimg.py image/build_wb_assets.py python/amiga_wheels/build_wheels.py
     )
     add_custom_target(usb_image ALL DEPENDS ${USB_IMG})
 

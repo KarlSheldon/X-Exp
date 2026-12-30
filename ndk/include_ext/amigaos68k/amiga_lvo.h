@@ -666,6 +666,10 @@ typedef struct amiga_xexp_stats {
 int amiga_xexp_call(amiga_xexp_req_t *req);
 int amiga_xexp_stats(amiga_xexp_stats_t *out);
 
+unsigned int amiga_bridge_version(void);
+unsigned int amiga_mesa_read_reg(unsigned int off);
+int          amiga_mesa_write_reg(unsigned int off, unsigned int val);
+
 #ifdef __cplusplus
 }
 #endif

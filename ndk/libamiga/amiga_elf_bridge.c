@@ -466,3 +466,15 @@ int amiga_xexp_stats(amiga_xexp_stats_t *out) {
     if (!out) return -1;
     return (int)amiga_sys5(57L, (long)(uintptr_t)out, 0, 0, 0);
 }
+
+unsigned int amiga_bridge_version(void) {
+    return 0x00010000U;
+}
+
+unsigned int amiga_mesa_read_reg(unsigned int off) {
+    return amiga_mesa_rd(off);
+}
+
+int amiga_mesa_write_reg(unsigned int off, unsigned int val) {
+    return amiga_mesa_wr(off, val);
+}

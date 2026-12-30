@@ -310,6 +310,82 @@ uint32_t    rs_flate2_crc32(const char *s);
 int         rs_clap_has_flag(const char *flag);
 RsString    rs_clap_opt(const char *flag, const char *def);
 
+/* Bundled Crate: amiga_sys (MC68060 System, Exec, Clipboard, DataTypes, I/O) */
+RsString    rs_amiga_sys_cpu_info(void);
+int64_t     rs_amiga_sys_cpu_profile(void);
+uint64_t    rs_amiga_sys_cpu_cycles(void);
+int64_t     rs_amiga_sys_mem_free(void);
+int64_t     rs_amiga_sys_mem_fast(void);
+int64_t     rs_amiga_sys_hmem_free_mib(void);
+RsString    rs_amiga_sys_mem_summary(void);
+int64_t     rs_amiga_sys_task_count(void);
+uint64_t    rs_amiga_sys_sysbase(void);
+uint64_t    rs_amiga_sys_open_library(const char *name, int64_t version);
+void        rs_amiga_sys_close_library(uint64_t base);
+RsString    rs_amiga_sys_dt_probe(const char *path);
+int64_t     rs_amiga_sys_usb_count(void);
+RsString    rs_amiga_sys_net_info(void);
+RsString    rs_amiga_sys_printer_status(void);
+RsString    rs_amiga_sys_downloads_dir(void);
+RsString    rs_amiga_sys_clip_read(void);
+int         rs_amiga_sys_clip_write(const char *text);
+void        rs_amiga_sys_clip_clear(void);
+int64_t     rs_amiga_sys_wb_open_file(const char *path);
+int64_t     rs_amiga_sys_wb_open_drawer(const char *path);
+int64_t     rs_amiga_sys_print_file(const char *path);
+
+/* Bundled Crate: amiga_gfx (Windows, Canvas, Z-Order Screens, Sprites, BOBs, GPU) */
+int64_t     rs_amiga_gfx_rgb(int64_t r, int64_t g, int64_t b);
+int64_t     rs_amiga_gfx_argb(int64_t a, int64_t r, int64_t g, int64_t b);
+int64_t     rs_amiga_gfx_win_open(const char *title, int64_t w, int64_t h);
+void        rs_amiga_gfx_win_close(int64_t win);
+void        rs_amiga_gfx_win_set_title(int64_t win, const char *title);
+void        rs_amiga_gfx_win_clear(int64_t win, int64_t color);
+void        rs_amiga_gfx_win_pixel(int64_t win, int64_t x, int64_t y, int64_t color);
+void        rs_amiga_gfx_win_line(int64_t win, int64_t x0, int64_t y0, int64_t x1, int64_t y1, int64_t color);
+void        rs_amiga_gfx_win_rect(int64_t win, int64_t x, int64_t y, int64_t w, int64_t h, int64_t color);
+void        rs_amiga_gfx_win_fill_rect(int64_t win, int64_t x, int64_t y, int64_t w, int64_t h, int64_t color);
+void        rs_amiga_gfx_win_circle(int64_t win, int64_t cx, int64_t cy, int64_t r, int64_t color);
+void        rs_amiga_gfx_win_fill_circle(int64_t win, int64_t cx, int64_t cy, int64_t r, int64_t color);
+void        rs_amiga_gfx_win_text(int64_t win, int64_t x, int64_t y, const char *text, int64_t color);
+int64_t     rs_amiga_gfx_win_present(int64_t win);
+int64_t     rs_amiga_gfx_win_poll_event(int64_t win, int64_t wait_ms);
+int64_t     rs_amiga_gfx_win_event_x(void);
+int64_t     rs_amiga_gfx_win_event_y(void);
+int64_t     rs_amiga_gfx_win_event_code(void);
+int64_t     rs_amiga_gfx_scr_open(const char *title, int64_t w, int64_t h, int64_t depth);
+void        rs_amiga_gfx_scr_close(int64_t scr);
+void        rs_amiga_gfx_scr_to_front(int64_t scr);
+void        rs_amiga_gfx_scr_to_back(int64_t scr);
+void        rs_amiga_gfx_scr_move(int64_t scr, int64_t x, int64_t y);
+int64_t     rs_amiga_gfx_scr_count(void);
+int         rs_amiga_gfx_scr_is_front(int64_t scr);
+int64_t     rs_amiga_gfx_spr_alloc(int64_t w, int64_t h, int64_t depth, int64_t scr);
+void        rs_amiga_gfx_spr_free(int64_t slot);
+void        rs_amiga_gfx_spr_fill_circle(int64_t slot, int64_t color);
+void        rs_amiga_gfx_spr_move(int64_t slot, int64_t x, int64_t y);
+void        rs_amiga_gfx_spr_show(int64_t slot, int visible);
+uint64_t    rs_amiga_gfx_spr_collisions(int clear);
+int64_t     rs_amiga_gfx_bob_create(int64_t scr, int64_t w, int64_t h, int64_t z);
+void        rs_amiga_gfx_bob_destroy(int64_t bob);
+void        rs_amiga_gfx_bob_fill_rect(int64_t bob, int64_t color);
+void        rs_amiga_gfx_bob_update(int64_t bob, int64_t x, int64_t y, int64_t z, int visible);
+int64_t     rs_amiga_gfx_bob_draw_all(int64_t scr);
+uint64_t    rs_amiga_gfx_bob_collisions(void);
+RsString    rs_amiga_gfx_gpu_info(void);
+
+/* Bundled Crate: amiga_sound (AHI PCM, Synthesis, Melody, USB MIDI) */
+int64_t     rs_amiga_sound_play_tone(double freq_hz, int64_t duration_ms, int64_t waveform, int64_t vol_pct);
+int64_t     rs_amiga_sound_play_beep(double freq_hz, int64_t duration_ms);
+int64_t     rs_amiga_sound_play_boing(int64_t duration_ms);
+int64_t     rs_amiga_sound_play_chord(double f1, double f2, double f3, int64_t duration_ms, int64_t vol_pct);
+int64_t     rs_amiga_sound_play_melody(const char *notes_csv, int64_t tempo_bpm);
+int64_t     rs_amiga_sound_midi_note(int64_t note, int64_t velocity, int64_t channel);
+int         rs_amiga_sound_midi_online(void);
+int64_t     rs_amiga_sound_capture_level(int64_t rate);
+int64_t     rs_amiga_sound_sample_rate(void);
+double      rs_amiga_sound_note_freq(int64_t midi_note);
+
 /* Math helpers */
 static inline int64_t rs_i64_abs(int64_t x) { return x < 0 ? -x : x; }
 static inline int64_t rs_i64_min(int64_t a, int64_t b) { return a < b ? a : b; }

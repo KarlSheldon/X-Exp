@@ -81,7 +81,9 @@ static rs_type_t infer_expr(rs_node_t *n, chk_scope_t *S, rs_ctx_t *ctx, int is_
                 if (strcmp(n->name, "self") == 0 || strcmp(n->name, "String") == 0 ||
                     strcmp(n->name, "Vec") == 0 || strcmp(n->name, "HashMap") == 0 ||
                     strcmp(n->name, "std") == 0 || strcmp(n->name, "arexx") == 0 ||
-                    strcmp(n->name, "amiga") == 0 || strcmp(n->name, "serde_json") == 0 ||
+                    strcmp(n->name, "amiga") == 0 || strcmp(n->name, "amiga_sys") == 0 ||
+                    strcmp(n->name, "amiga_gfx") == 0 || strcmp(n->name, "amiga_sound") == 0 ||
+                    strcmp(n->name, "serde_json") == 0 ||
                     strcmp(n->name, "rand") == 0 || strcmp(n->name, "sha2") == 0 ||
                     strcmp(n->name, "crc32") == 0 || strcmp(n->name, "regex") == 0 ||
                     strcmp(n->name, "chrono") == 0 || strcmp(n->name, "flate2") == 0 ||

@@ -5,6 +5,7 @@
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
+#include <math.h>
 #include <netdb.h>
 #include <pthread.h>
 #include <regex.h>
@@ -1340,4 +1341,924 @@ RsString rs_clap_opt(const char *flag, const char *def) {
         }
     }
     return rs_string_from(def ? def : "");
+}
+
+/* ==================== Bundled Crate: amiga_sys ==================== */
+static char g_rs_host_clip[4096];
+
+RsString rs_amiga_sys_cpu_info(void) {
+#ifdef __AMIGAOS68K_POSIX__
+    amiga_cpu_info_t ci;
+    memset(&ci, 0, sizeof(ci));
+    if (amiga_cpu_query(&ci) == 0) {
+        char b[160];
+        uint64_t cyc = ((uint64_t)ci.cycles_hi << 32) | (uint64_t)ci.cycles_lo;
+        snprintf(b, sizeof(b), "MC68060 profile=%u fpu=%u mmu=%u cacr=0x%08x cycles=%llu",
+                 ci.profile, ci.fpu_mode, ci.mmu_flags, ci.cacr, (unsigned long long)cyc);
+        return rs_string_from(b);
+    }
+#endif
+    return rs_string_from("MC68060 (host-sim) profile=5 fpu=1 mmu=1 cacr=0x80008000");
+}
+
+int64_t rs_amiga_sys_cpu_profile(void) {
+#ifdef __AMIGAOS68K_POSIX__
+    amiga_cpu_info_t ci;
+    memset(&ci, 0, sizeof(ci));
+    if (amiga_cpu_query(&ci) == 0) return (int64_t)ci.profile;
+#endif
+    return 5;
+}
+
+uint64_t rs_amiga_sys_cpu_cycles(void) {
+#ifdef __AMIGAOS68K_POSIX__
+    amiga_cpu_info_t ci;
+    memset(&ci, 0, sizeof(ci));
+    if (amiga_cpu_query(&ci) == 0) return ((uint64_t)ci.cycles_hi << 32) | (uint64_t)ci.cycles_lo;
+#endif
+    return 0ULL;
+}
+
+int64_t rs_amiga_sys_mem_free(void) {
+#ifdef __AMIGAOS68K_POSIX__
+    amiga_mem_info_t mi;
+    memset(&mi, 0, sizeof(mi));
+    if (amiga_mem_query(&mi) == 0) return (int64_t)mi.exec_free_bytes;
+#endif
+    return 16L * 1024L * 1024L;
+}
+
+int64_t rs_amiga_sys_mem_fast(void) {
+#ifdef __AMIGAOS68K_POSIX__
+    amiga_mem_info_t mi;
+    memset(&mi, 0, sizeof(mi));
+    if (amiga_mem_query(&mi) == 0) return (int64_t)mi.exec_fast_bytes;
+#endif
+    return 64L * 1024L * 1024L;
+}
+
+int64_t rs_amiga_sys_hmem_free_mib(void) {
+#ifdef __AMIGAOS68K_POSIX__
+    amiga_mem_info_t mi;
+    memset(&mi, 0, sizeof(mi));
+    if (amiga_mem_query(&mi) == 0) return (int64_t)mi.hmem_free_mib;
+#endif
+    return 1024;
+}
+
+RsString rs_amiga_sys_mem_summary(void) {
+    char b[160];
+#ifdef __AMIGAOS68K_POSIX__
+    amiga_mem_info_t mi;
+    memset(&mi, 0, sizeof(mi));
+    if (amiga_mem_query(&mi) == 0) {
+        snprintf(b, sizeof(b), "ExecFree=%uK Fast=%uK HighMem=%u/%uMiB RAD=%u",
+                 mi.exec_free_bytes / 1024U, mi.exec_fast_bytes / 1024U,
+                 mi.hmem_free_mib, mi.hmem_total_mib, mi.rad_count);
+        return rs_string_from(b);
+    }
+#endif
+    snprintf(b, sizeof(b), "ExecFree=16384K Fast=65536K HighMem=1024/1024MiB RAD=0");
+    return rs_string_from(b);
+}
+
+int64_t rs_amiga_sys_task_count(void) {
+#ifdef __AMIGAOS68K_POSIX__
+    amiga_task_mem_info_t tasks[64];
+    int n = amiga_mem_list_tasks(tasks, 64);
+    return (n > 0) ? (int64_t)n : 0;
+#else
+    return 1;
+#endif
+}
+
+uint64_t rs_amiga_sys_sysbase(void) {
+#ifdef __AMIGAOS68K_POSIX__
+    return (uint64_t)(uintptr_t)amiga_sysbase();
+#else
+    return 0ULL;
+#endif
+}
+
+uint64_t rs_amiga_sys_open_library(const char *name, int64_t version) {
+#ifdef __AMIGAOS68K_POSIX__
+    return (uint64_t)(uintptr_t)amiga_open_library(name ? name : "", (unsigned long)version);
+#else
+    (void)name; (void)version;
+    return 0ULL;
+#endif
+}
+
+void rs_amiga_sys_close_library(uint64_t base) {
+#ifdef __AMIGAOS68K_POSIX__
+    if (base) amiga_close_library((void *)(uintptr_t)base);
+#else
+    (void)base;
+#endif
+}
+
+RsString rs_amiga_sys_dt_probe(const char *path) {
+#ifdef __AMIGAOS68K_POSIX__
+    amiga_dt_info_t di;
+    memset(&di, 0, sizeof(di));
+    if (path && amiga_dt_probe(path, &di) == 0) {
+        char b[160];
+        snprintf(b, sizeof(b), "%s %ux%u frames=%u rate=%u",
+                 di.base_name, di.w, di.h, di.frames, di.pcm_rate);
+        return rs_string_from(b);
+    }
+    return rs_string_from("unknown");
+#else
+    return rs_string_from(path ? "host-dt" : "unknown");
+#endif
+}
+
+int64_t rs_amiga_sys_usb_count(void) {
+#ifdef __AMIGAOS68K_POSIX__
+    uint8_t buf[16 * 40];
+    int n = amiga_usb_enum(buf, 16);
+    return (n > 0) ? (int64_t)n : 0;
+#else
+    return 1;
+#endif
+}
+
+RsString rs_amiga_sys_net_info(void) {
+#ifdef __AMIGAOS68K_POSIX__
+    struct {
+        uint32_t ip_be, mask_be, gw_be, dns_be;
+        uint8_t  mac[6], link_up, pad;
+        uint32_t mtu;
+    } ni;
+    memset(&ni, 0, sizeof(ni));
+    if (amiga_net_ctl(0, &ni, NULL) == 0) {
+        struct in_addr a; a.s_addr = ni.ip_be;
+        char ip[32]; snprintf(ip, sizeof(ip), "%s", inet_ntoa(a));
+        char b[128];
+        snprintf(b, sizeof(b), "ip=%s link=%s mtu=%u mac=%02x:%02x:%02x:%02x:%02x:%02x",
+                 ip, ni.link_up ? "UP" : "DOWN", ni.mtu,
+                 ni.mac[0], ni.mac[1], ni.mac[2], ni.mac[3], ni.mac[4], ni.mac[5]);
+        return rs_string_from(b);
+    }
+#endif
+    return rs_string_from("ip=127.0.0.1 link=UP mtu=1500 mac=00:00:00:00:00:00");
+}
+
+RsString rs_amiga_sys_printer_status(void) {
+#ifdef __AMIGAOS68K_POSIX__
+    struct {
+        uint8_t driver_mode, transport, paper_size, orientation;
+        uint8_t quality, color_mode, copies, online;
+        uint16_t net_port, pad;
+    } st;
+    memset(&st, 0, sizeof(st));
+    if (amiga_printer_ctl(0, &st) == 0) {
+        char b[96];
+        snprintf(b, sizeof(b), "online=%u driver=%u copies=%u transport=%u",
+                 st.online, st.driver_mode, st.copies, st.transport);
+        return rs_string_from(b);
+    }
+#endif
+    return rs_string_from("online=1 driver=0 copies=1 transport=0");
+}
+
+RsString rs_amiga_sys_downloads_dir(void) {
+#ifdef __AMIGAOS68K_POSIX__
+    char buf[256];
+    if (amiga_downloads_get_dir(buf, sizeof(buf), 1) >= 0) return rs_string_from(buf);
+#endif
+    return rs_string_from("/sys/Downloads");
+}
+
+RsString rs_amiga_sys_clip_read(void) {
+#ifdef __AMIGAOS68K_POSIX__
+    char buf[4096];
+    int n = amiga_clip_read(0, buf, sizeof(buf) - 1);
+    if (n > 0) { buf[n] = '\0'; return rs_string_from(buf); }
+    return rs_string_from("");
+#else
+    return rs_string_from(g_rs_host_clip);
+#endif
+}
+
+int rs_amiga_sys_clip_write(const char *text) {
+    if (!text) return 0;
+#ifdef __AMIGAOS68K_POSIX__
+    return amiga_clip_write_ex(0, text, strlen(text), 0UL, "RustIDE") >= 0 ? 1 : 0;
+#else
+    snprintf(g_rs_host_clip, sizeof(g_rs_host_clip), "%s", text);
+    return 1;
+#endif
+}
+
+void rs_amiga_sys_clip_clear(void) {
+#ifdef __AMIGAOS68K_POSIX__
+    (void)amiga_clip_clear(0);
+#else
+    g_rs_host_clip[0] = '\0';
+#endif
+}
+
+int64_t rs_amiga_sys_wb_open_file(const char *path) {
+#ifdef __AMIGAOS68K_POSIX__
+    return path ? (int64_t)amiga_wb_open_file(path) : -1;
+#else
+    (void)path; return 0;
+#endif
+}
+
+int64_t rs_amiga_sys_wb_open_drawer(const char *path) {
+#ifdef __AMIGAOS68K_POSIX__
+    return path ? (int64_t)amiga_wb_open_drawer(path) : -1;
+#else
+    (void)path; return 0;
+#endif
+}
+
+int64_t rs_amiga_sys_print_file(const char *path) {
+#ifdef __AMIGAOS68K_POSIX__
+    return path ? (int64_t)amiga_wb_print_file(path) : -1;
+#else
+    (void)path; return 0;
+#endif
+}
+
+/* ==================== Bundled Crate: amiga_gfx ==================== */
+#define RS_GFX_MAX_WINS 8
+typedef struct rs_gfx_win_slot {
+    int       used;
+    int       wb_handle;
+    int       w, h;
+    uint32_t *fb;
+} rs_gfx_win_slot_t;
+
+static rs_gfx_win_slot_t g_rs_wins[RS_GFX_MAX_WINS];
+static int64_t g_rs_last_ev_x = 0, g_rs_last_ev_y = 0, g_rs_last_ev_code = 0;
+static int g_rs_host_next_id = 1;
+static int g_rs_host_scr_count = 0;
+static int g_rs_host_spr_w[64], g_rs_host_spr_h[64];
+static int g_rs_host_bob_w[64], g_rs_host_bob_h[64];
+
+static const uint8_t g_rs_font8x8[95][8] = {
+    {0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00}, /*   */
+    {0x18,0x3c,0x3c,0x18,0x18,0x00,0x18,0x00}, /* ! */
+    {0x66,0x66,0x24,0x00,0x00,0x00,0x00,0x00}, /* " */
+    {0x6c,0x6c,0xfe,0x6c,0xfe,0x6c,0x6c,0x00}, /* # */
+    {0x18,0x3e,0x60,0x3c,0x06,0x7c,0x18,0x00}, /* $ */
+    {0x00,0xc6,0xcc,0x18,0x30,0x66,0xc6,0x00}, /* % */
+    {0x38,0x6c,0x38,0x76,0xdc,0xcc,0x76,0x00}, /* & */
+    {0x18,0x18,0x30,0x00,0x00,0x00,0x00,0x00}, /* ' */
+    {0x0c,0x18,0x30,0x30,0x30,0x18,0x0c,0x00}, /* ( */
+    {0x30,0x18,0x0c,0x0c,0x0c,0x18,0x30,0x00}, /* ) */
+    {0x00,0x66,0x3c,0xff,0x3c,0x66,0x00,0x00}, /* * */
+    {0x00,0x18,0x18,0x7e,0x18,0x18,0x00,0x00}, /* + */
+    {0x00,0x00,0x00,0x00,0x00,0x18,0x18,0x30}, /* , */
+    {0x00,0x00,0x00,0x7e,0x00,0x00,0x00,0x00}, /* - */
+    {0x00,0x00,0x00,0x00,0x00,0x18,0x18,0x00}, /* . */
+    {0x06,0x0c,0x18,0x30,0x60,0xc0,0x80,0x00}, /* / */
+    {0x3c,0x66,0x6e,0x76,0x66,0x66,0x3c,0x00}, /* 0 */
+    {0x18,0x38,0x18,0x18,0x18,0x18,0x7e,0x00}, /* 1 */
+    {0x3c,0x66,0x06,0x1c,0x30,0x66,0x7e,0x00}, /* 2 */
+    {0x3c,0x66,0x06,0x1c,0x06,0x66,0x3c,0x00}, /* 3 */
+    {0x0c,0x1c,0x3c,0x6c,0xfe,0x0c,0x0c,0x00}, /* 4 */
+    {0x7e,0x60,0x7c,0x06,0x06,0x66,0x3c,0x00}, /* 5 */
+    {0x1c,0x30,0x60,0x7c,0x66,0x66,0x3c,0x00}, /* 6 */
+    {0x7e,0x66,0x0c,0x18,0x30,0x30,0x30,0x00}, /* 7 */
+    {0x3c,0x66,0x66,0x3c,0x66,0x66,0x3c,0x00}, /* 8 */
+    {0x3c,0x66,0x66,0x3e,0x06,0x0c,0x38,0x00}, /* 9 */
+    {0x00,0x18,0x18,0x00,0x00,0x18,0x18,0x00}, /* : */
+    {0x00,0x18,0x18,0x00,0x00,0x18,0x18,0x30}, /* ; */
+    {0x0c,0x18,0x30,0x60,0x30,0x18,0x0c,0x00}, /* < */
+    {0x00,0x00,0x7e,0x00,0x7e,0x00,0x00,0x00}, /* = */
+    {0x60,0x30,0x18,0x0c,0x18,0x30,0x60,0x00}, /* > */
+    {0x3c,0x66,0x0c,0x18,0x18,0x00,0x18,0x00}, /* ? */
+    {0x3c,0x66,0x6e,0x6e,0x60,0x62,0x3c,0x00}, /* @ */
+    {0x18,0x3c,0x66,0x66,0x7e,0x66,0x66,0x00}, /* A */
+    {0x7c,0x66,0x66,0x7c,0x66,0x66,0x7c,0x00}, /* B */
+    {0x3c,0x66,0x60,0x60,0x60,0x66,0x3c,0x00}, /* C */
+    {0x78,0x6c,0x66,0x66,0x66,0x6c,0x78,0x00}, /* D */
+    {0x7e,0x60,0x60,0x7c,0x60,0x60,0x7e,0x00}, /* E */
+    {0x7e,0x60,0x60,0x7c,0x60,0x60,0x60,0x00}, /* F */
+    {0x3c,0x66,0x60,0x6e,0x66,0x66,0x3e,0x00}, /* G */
+    {0x66,0x66,0x66,0x7e,0x66,0x66,0x66,0x00}, /* H */
+    {0x3c,0x18,0x18,0x18,0x18,0x18,0x3c,0x00}, /* I */
+    {0x1e,0x0c,0x0c,0x0c,0xcc,0xcc,0x78,0x00}, /* J */
+    {0x66,0x6c,0x78,0x70,0x78,0x6c,0x66,0x00}, /* K */
+    {0x60,0x60,0x60,0x60,0x60,0x60,0x7e,0x00}, /* L */
+    {0xc6,0xee,0xfe,0xd6,0xc6,0xc6,0xc6,0x00}, /* M */
+    {0xc6,0xe6,0xf6,0xde,0xce,0xc6,0xc6,0x00}, /* N */
+    {0x3c,0x66,0x66,0x66,0x66,0x66,0x3c,0x00}, /* O */
+    {0x7c,0x66,0x66,0x7c,0x60,0x60,0x60,0x00}, /* P */
+    {0x3c,0x66,0x66,0x66,0x6e,0x3c,0x06,0x00}, /* Q */
+    {0x7c,0x66,0x66,0x7c,0x6c,0x66,0x66,0x00}, /* R */
+    {0x3c,0x66,0x60,0x3c,0x06,0x66,0x3c,0x00}, /* S */
+    {0x7e,0x18,0x18,0x18,0x18,0x18,0x18,0x00}, /* T */
+    {0x66,0x66,0x66,0x66,0x66,0x66,0x3c,0x00}, /* U */
+    {0x66,0x66,0x66,0x66,0x66,0x3c,0x18,0x00}, /* V */
+    {0xc6,0xc6,0xc6,0xd6,0xfe,0xee,0xc6,0x00}, /* W */
+    {0x66,0x66,0x3c,0x18,0x3c,0x66,0x66,0x00}, /* X */
+    {0x66,0x66,0x66,0x3c,0x18,0x18,0x18,0x00}, /* Y */
+    {0x7e,0x06,0x0c,0x18,0x30,0x60,0x7e,0x00}, /* Z */
+    {0x3c,0x30,0x30,0x30,0x30,0x30,0x3c,0x00}, /* [ */
+    {0xc0,0x60,0x30,0x18,0x0c,0x06,0x02,0x00}, /* \ */
+    {0x3c,0x0c,0x0c,0x0c,0x0c,0x0c,0x3c,0x00}, /* ] */
+    {0x18,0x3c,0x66,0x00,0x00,0x00,0x00,0x00}, /* ^ */
+    {0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xff}, /* _ */
+    {0x30,0x18,0x0c,0x00,0x00,0x00,0x00,0x00}, /* ` */
+    {0x00,0x00,0x3c,0x06,0x3e,0x66,0x3e,0x00}, /* a */
+    {0x60,0x60,0x7c,0x66,0x66,0x66,0x7c,0x00}, /* b */
+    {0x00,0x00,0x3c,0x66,0x60,0x66,0x3c,0x00}, /* c */
+    {0x06,0x06,0x3e,0x66,0x66,0x66,0x3e,0x00}, /* d */
+    {0x00,0x00,0x3c,0x66,0x7e,0x60,0x3c,0x00}, /* e */
+    {0x1c,0x30,0x7c,0x30,0x30,0x30,0x30,0x00}, /* f */
+    {0x00,0x00,0x3e,0x66,0x66,0x3e,0x06,0x3c}, /* g */
+    {0x60,0x60,0x7c,0x66,0x66,0x66,0x66,0x00}, /* h */
+    {0x18,0x00,0x38,0x18,0x18,0x18,0x3c,0x00}, /* i */
+    {0x0c,0x00,0x1c,0x0c,0x0c,0xcc,0xcc,0x78}, /* j */
+    {0x60,0x60,0x66,0x6c,0x78,0x6c,0x66,0x00}, /* k */
+    {0x38,0x18,0x18,0x18,0x18,0x18,0x3c,0x00}, /* l */
+    {0x00,0x00,0xec,0xfe,0xd6,0xd6,0xc6,0x00}, /* m */
+    {0x00,0x00,0x7c,0x66,0x66,0x66,0x66,0x00}, /* n */
+    {0x00,0x00,0x3c,0x66,0x66,0x66,0x3c,0x00}, /* o */
+    {0x00,0x00,0x7c,0x66,0x66,0x7c,0x60,0x60}, /* p */
+    {0x00,0x00,0x3e,0x66,0x66,0x3e,0x06,0x06}, /* q */
+    {0x00,0x00,0x7c,0x66,0x60,0x60,0x60,0x00}, /* r */
+    {0x00,0x00,0x3e,0x60,0x3c,0x06,0x7c,0x00}, /* s */
+    {0x30,0x30,0x7c,0x30,0x30,0x30,0x1c,0x00}, /* t */
+    {0x00,0x00,0x66,0x66,0x66,0x66,0x3e,0x00}, /* u */
+    {0x00,0x00,0x66,0x66,0x66,0x3c,0x18,0x00}, /* v */
+    {0x00,0x00,0xc6,0xc6,0xd6,0xfe,0x6c,0x00}, /* w */
+    {0x00,0x00,0x66,0x3c,0x18,0x3c,0x66,0x00}, /* x */
+    {0x00,0x00,0x66,0x66,0x66,0x3e,0x06,0x3c}, /* y */
+    {0x00,0x00,0x7e,0x0c,0x18,0x30,0x7e,0x00}, /* z */
+    {0x0e,0x18,0x18,0x70,0x18,0x18,0x0e,0x00}, /* { */
+    {0x18,0x18,0x18,0x18,0x18,0x18,0x18,0x00}, /* | */
+    {0x70,0x18,0x18,0x0e,0x18,0x18,0x70,0x00}, /* } */
+    {0x76,0xdc,0x00,0x00,0x00,0x00,0x00,0x00}, /* ~ */
+};
+
+static rs_gfx_win_slot_t *rs_gfx_slot(int64_t win) {
+    if (win < 0 || win >= RS_GFX_MAX_WINS || !g_rs_wins[win].used) return NULL;
+    return &g_rs_wins[win];
+}
+
+int64_t rs_amiga_gfx_rgb(int64_t r, int64_t g, int64_t b) {
+    return (int64_t)(0xFF000000U | (((uint32_t)r & 0xFFU) << 16) | (((uint32_t)g & 0xFFU) << 8) | ((uint32_t)b & 0xFFU));
+}
+
+int64_t rs_amiga_gfx_argb(int64_t a, int64_t r, int64_t g, int64_t b) {
+    return (int64_t)((((uint32_t)a & 0xFFU) << 24) | (((uint32_t)r & 0xFFU) << 16) | (((uint32_t)g & 0xFFU) << 8) | ((uint32_t)b & 0xFFU));
+}
+
+int64_t rs_amiga_gfx_win_open(const char *title, int64_t w, int64_t h) {
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    if (w > 1280) w = 1280;
+    if (h > 800) h = 800;
+    int slot = -1;
+    for (int i = 0; i < RS_GFX_MAX_WINS; i++) {
+        if (!g_rs_wins[i].used) { slot = i; break; }
+    }
+    if (slot < 0) return -1;
+    uint32_t *fb = (uint32_t *)calloc((size_t)(w * h), sizeof(uint32_t));
+    if (!fb) return -1;
+    int wbh = 0;
+#ifdef __AMIGAOS68K_POSIX__
+    wbh = amiga_wb_win_open(title ? title : "Rust Window", (unsigned long)w, (unsigned long)h, 0UL);
+    if (wbh < 0) { free(fb); return -1; }
+#else
+    (void)title;
+    wbh = g_rs_host_next_id++;
+#endif
+    g_rs_wins[slot].used = 1;
+    g_rs_wins[slot].wb_handle = wbh;
+    g_rs_wins[slot].w = (int)w;
+    g_rs_wins[slot].h = (int)h;
+    g_rs_wins[slot].fb = fb;
+    return (int64_t)slot;
+}
+
+void rs_amiga_gfx_win_close(int64_t win) {
+    rs_gfx_win_slot_t *s = rs_gfx_slot(win);
+    if (!s) return;
+#ifdef __AMIGAOS68K_POSIX__
+    if (s->wb_handle >= 0) (void)amiga_wb_win_close(s->wb_handle);
+#endif
+    free(s->fb);
+    memset(s, 0, sizeof(*s));
+}
+
+void rs_amiga_gfx_win_set_title(int64_t win, const char *title) {
+    rs_gfx_win_slot_t *s = rs_gfx_slot(win);
+    if (!s || !title) return;
+#ifdef __AMIGAOS68K_POSIX__
+    (void)amiga_wb_win_set_title(s->wb_handle, title);
+#endif
+}
+
+void rs_amiga_gfx_win_clear(int64_t win, int64_t color) {
+    rs_gfx_win_slot_t *s = rs_gfx_slot(win);
+    if (!s || !s->fb) return;
+    uint32_t c = (uint32_t)color;
+    int n = s->w * s->h;
+    for (int i = 0; i < n; i++) s->fb[i] = c;
+}
+
+void rs_amiga_gfx_win_pixel(int64_t win, int64_t x, int64_t y, int64_t color) {
+    rs_gfx_win_slot_t *s = rs_gfx_slot(win);
+    if (!s || x < 0 || y < 0 || x >= s->w || y >= s->h) return;
+    s->fb[(int)y * s->w + (int)x] = (uint32_t)color;
+}
+
+void rs_amiga_gfx_win_line(int64_t win, int64_t x0, int64_t y0, int64_t x1, int64_t y1, int64_t color) {
+    int64_t dx = x1 > x0 ? x1 - x0 : x0 - x1;
+    int64_t sx = x0 < x1 ? 1 : -1;
+    int64_t dy = -(y1 > y0 ? y1 - y0 : y0 - y1);
+    int64_t sy = y0 < y1 ? 1 : -1;
+    int64_t err = dx + dy;
+    for (;;) {
+        rs_amiga_gfx_win_pixel(win, x0, y0, color);
+        if (x0 == x1 && y0 == y1) break;
+        int64_t e2 = err * 2;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+}
+
+void rs_amiga_gfx_win_fill_rect(int64_t win, int64_t x, int64_t y, int64_t w, int64_t h, int64_t color) {
+    rs_gfx_win_slot_t *s = rs_gfx_slot(win);
+    if (!s) return;
+    int64_t x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
+    int64_t x1 = x + w > s->w ? s->w : x + w;
+    int64_t y1 = y + h > s->h ? s->h : y + h;
+    uint32_t c = (uint32_t)color;
+    for (int64_t yy = y0; yy < y1; yy++)
+        for (int64_t xx = x0; xx < x1; xx++)
+            s->fb[yy * s->w + xx] = c;
+}
+
+void rs_amiga_gfx_win_rect(int64_t win, int64_t x, int64_t y, int64_t w, int64_t h, int64_t color) {
+    rs_amiga_gfx_win_fill_rect(win, x, y, w, 1, color);
+    rs_amiga_gfx_win_fill_rect(win, x, y + h - 1, w, 1, color);
+    rs_amiga_gfx_win_fill_rect(win, x, y, 1, h, color);
+    rs_amiga_gfx_win_fill_rect(win, x + w - 1, y, 1, h, color);
+}
+
+void rs_amiga_gfx_win_circle(int64_t win, int64_t cx, int64_t cy, int64_t r, int64_t color) {
+    int64_t x = r, y = 0, err = 1 - x;
+    while (x >= y) {
+        rs_amiga_gfx_win_pixel(win, cx + x, cy + y, color);
+        rs_amiga_gfx_win_pixel(win, cx + y, cy + x, color);
+        rs_amiga_gfx_win_pixel(win, cx - y, cy + x, color);
+        rs_amiga_gfx_win_pixel(win, cx - x, cy + y, color);
+        rs_amiga_gfx_win_pixel(win, cx - x, cy - y, color);
+        rs_amiga_gfx_win_pixel(win, cx - y, cy - x, color);
+        rs_amiga_gfx_win_pixel(win, cx + y, cy - x, color);
+        rs_amiga_gfx_win_pixel(win, cx + x, cy - y, color);
+        y++;
+        if (err < 0) err += 2 * y + 1;
+        else { x--; err += 2 * (y - x) + 1; }
+    }
+}
+
+void rs_amiga_gfx_win_fill_circle(int64_t win, int64_t cx, int64_t cy, int64_t r, int64_t color) {
+    int64_t r2 = r * r;
+    for (int64_t dy = -r; dy <= r; dy++) {
+        int64_t span = (int64_t)sqrt((double)(r2 - dy * dy));
+        rs_amiga_gfx_win_fill_rect(win, cx - span, cy + dy, span * 2 + 1, 1, color);
+    }
+}
+
+void rs_amiga_gfx_win_text(int64_t win, int64_t x, int64_t y, const char *text, int64_t color) {
+    if (!text) return;
+    int64_t cx = x, cy = y;
+    for (const char *p = text; *p; p++) {
+        unsigned char ch = (unsigned char)*p;
+        if (ch == '\n') { cx = x; cy += 10; continue; }
+        if (ch < 32 || ch > 126) ch = ' ';
+        const uint8_t *g = g_rs_font8x8[ch - 32];
+        for (int row = 0; row < 8; row++)
+            for (int col = 0; col < 8; col++)
+                if (g[row] & (0x80U >> col))
+                    rs_amiga_gfx_win_pixel(win, cx + col, cy + row, color);
+        cx += 8;
+    }
+}
+
+int64_t rs_amiga_gfx_win_present(int64_t win) {
+    rs_gfx_win_slot_t *s = rs_gfx_slot(win);
+    if (!s) return -1;
+#ifdef __AMIGAOS68K_POSIX__
+    return (int64_t)amiga_wb_win_blit(s->wb_handle, s->fb, (unsigned long)s->w, (unsigned long)s->h);
+#else
+    return 0;
+#endif
+}
+
+int64_t rs_amiga_gfx_win_poll_event(int64_t win, int64_t wait_ms) {
+    rs_gfx_win_slot_t *s = rs_gfx_slot(win);
+    if (!s) return 0;
+#ifdef __AMIGAOS68K_POSIX__
+    amiga_wb_event_t ev;
+    memset(&ev, 0, sizeof(ev));
+    int rc = amiga_wb_win_poll_event(s->wb_handle, &ev, (unsigned long)(wait_ms > 0 ? wait_ms : 0));
+    if (rc > 0) {
+        g_rs_last_ev_x = ev.x;
+        g_rs_last_ev_y = ev.y;
+        g_rs_last_ev_code = (int64_t)ev.code;
+        return (int64_t)ev.type;
+    }
+#else
+    (void)wait_ms;
+#endif
+    return 0;
+}
+
+int64_t rs_amiga_gfx_win_event_x(void) { return g_rs_last_ev_x; }
+int64_t rs_amiga_gfx_win_event_y(void) { return g_rs_last_ev_y; }
+int64_t rs_amiga_gfx_win_event_code(void) { return g_rs_last_ev_code; }
+
+int64_t rs_amiga_gfx_scr_open(const char *title, int64_t w, int64_t h, int64_t depth) {
+#ifdef __AMIGAOS68K_POSIX__
+    amiga_gfx_scr_open_t rq;
+    memset(&rq, 0, sizeof(rq));
+    rq.w = (uint16_t)w; rq.h = (uint16_t)h; rq.depth = (uint16_t)depth;
+    if (title) snprintf(rq.title, sizeof(rq.title), "%s", title);
+    return (int64_t)amiga_gfx_scr_open(&rq);
+#else
+    (void)title; (void)w; (void)h; (void)depth;
+    g_rs_host_scr_count++;
+    return (int64_t)(g_rs_host_next_id++);
+#endif
+}
+
+void rs_amiga_gfx_scr_close(int64_t scr) {
+#ifdef __AMIGAOS68K_POSIX__
+    (void)amiga_gfx_scr_close((int)scr);
+#else
+    (void)scr;
+    if (g_rs_host_scr_count > 0) g_rs_host_scr_count--;
+#endif
+}
+
+void rs_amiga_gfx_scr_to_front(int64_t scr) {
+#ifdef __AMIGAOS68K_POSIX__
+    (void)amiga_gfx_scr_depth((int)scr, 1UL);
+#else
+    (void)scr;
+#endif
+}
+
+void rs_amiga_gfx_scr_to_back(int64_t scr) {
+#ifdef __AMIGAOS68K_POSIX__
+    (void)amiga_gfx_scr_depth((int)scr, 0UL);
+#else
+    (void)scr;
+#endif
+}
+
+void rs_amiga_gfx_scr_move(int64_t scr, int64_t x, int64_t y) {
+#ifdef __AMIGAOS68K_POSIX__
+    (void)amiga_gfx_scr_move((int)scr, (int)x, (int)y, 0UL);
+#else
+    (void)scr; (void)x; (void)y;
+#endif
+}
+
+int64_t rs_amiga_gfx_scr_count(void) {
+#ifdef __AMIGAOS68K_POSIX__
+    amiga_gfx_scr_info_t st[16];
+    int n = amiga_gfx_scr_query_stack(st, 16);
+    return (n > 0) ? (int64_t)n : 0;
+#else
+    return (int64_t)g_rs_host_scr_count;
+#endif
+}
+
+int rs_amiga_gfx_scr_is_front(int64_t scr) {
+#ifdef __AMIGAOS68K_POSIX__
+    return amiga_gfx_scr_is_front((int)scr) ? 1 : 0;
+#else
+    (void)scr; return 1;
+#endif
+}
+
+int64_t rs_amiga_gfx_spr_alloc(int64_t w, int64_t h, int64_t depth, int64_t scr) {
+#ifdef __AMIGAOS68K_POSIX__
+    amiga_gfx_spr_alloc_t rq;
+    memset(&rq, 0, sizeof(rq));
+    rq.req_num = -1; rq.w = (uint16_t)w; rq.h = (uint16_t)h;
+    rq.depth = (uint16_t)depth; rq.screen_handle = (int32_t)scr;
+    int slot = amiga_gfx_spr_alloc(&rq);
+    if (slot >= 0 && slot < 64) { g_rs_host_spr_w[slot] = (int)w; g_rs_host_spr_h[slot] = (int)h; }
+    return (int64_t)slot;
+#else
+    (void)depth; (void)scr;
+    int slot = (g_rs_host_next_id++) & 63;
+    g_rs_host_spr_w[slot] = (int)w; g_rs_host_spr_h[slot] = (int)h;
+    return (int64_t)slot;
+#endif
+}
+
+void rs_amiga_gfx_spr_free(int64_t slot) {
+#ifdef __AMIGAOS68K_POSIX__
+    (void)amiga_gfx_spr_free((int)slot);
+#else
+    (void)slot;
+#endif
+}
+
+void rs_amiga_gfx_spr_fill_circle(int64_t slot, int64_t color) {
+    if (slot < 0 || slot >= 64) return;
+    int w = g_rs_host_spr_w[slot], h = g_rs_host_spr_h[slot];
+    if (w < 1 || h < 1) return;
+    uint32_t *px = (uint32_t *)calloc((size_t)(w * h), sizeof(uint32_t));
+    if (!px) return;
+    int cx = w / 2, cy = h / 2, r = (w < h ? w : h) / 2;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r)
+                px[y * w + x] = (uint32_t)color;
+#ifdef __AMIGAOS68K_POSIX__
+    (void)amiga_gfx_spr_set_pixels((int)slot, 0, px, NULL);
+#endif
+    free(px);
+}
+
+void rs_amiga_gfx_spr_move(int64_t slot, int64_t x, int64_t y) {
+#ifdef __AMIGAOS68K_POSIX__
+    amiga_gfx_spr_move_t rq;
+    memset(&rq, 0, sizeof(rq));
+    rq.slot = (int32_t)slot; rq.x = (int16_t)x; rq.y = (int16_t)y;
+    rq.x_rep = 1; rq.y_rep = 1; rq.screen_handle = -1;
+    (void)amiga_gfx_spr_move(&rq);
+#else
+    (void)slot; (void)x; (void)y;
+#endif
+}
+
+void rs_amiga_gfx_spr_show(int64_t slot, int visible) {
+#ifdef __AMIGAOS68K_POSIX__
+    (void)amiga_gfx_spr_show((int)slot, visible ? 1 : 0);
+#else
+    (void)slot; (void)visible;
+#endif
+}
+
+uint64_t rs_amiga_gfx_spr_collisions(int clear) {
+#ifdef __AMIGAOS68K_POSIX__
+    return (uint64_t)amiga_gfx_spr_collisions(clear ? 1 : 0);
+#else
+    (void)clear; return 0ULL;
+#endif
+}
+
+int64_t rs_amiga_gfx_bob_create(int64_t scr, int64_t w, int64_t h, int64_t z) {
+#ifdef __AMIGAOS68K_POSIX__
+    amiga_gfx_bob_create_t rq;
+    memset(&rq, 0, sizeof(rq));
+    rq.screen_handle = (int32_t)scr; rq.w = (uint16_t)w; rq.h = (uint16_t)h;
+    rq.depth = 32; rq.me_mask = 0xFFFF; rq.hit_mask = 0xFFFF; rq.z_order = (int16_t)z;
+    rq.flags = AMIGA_GFX_BOB_F_ARGB32 | AMIGA_GFX_BOB_F_ALPHA | AMIGA_GFX_BOB_F_SAVEBACK;
+    int bh = amiga_gfx_bob_create(&rq);
+    if (bh >= 0 && bh < 64) { g_rs_host_bob_w[bh] = (int)w; g_rs_host_bob_h[bh] = (int)h; }
+    return (int64_t)bh;
+#else
+    (void)scr; (void)z;
+    int bh = (g_rs_host_next_id++) & 63;
+    g_rs_host_bob_w[bh] = (int)w; g_rs_host_bob_h[bh] = (int)h;
+    return (int64_t)bh;
+#endif
+}
+
+void rs_amiga_gfx_bob_destroy(int64_t bob) {
+#ifdef __AMIGAOS68K_POSIX__
+    (void)amiga_gfx_bob_destroy((int)bob);
+#else
+    (void)bob;
+#endif
+}
+
+void rs_amiga_gfx_bob_fill_rect(int64_t bob, int64_t color) {
+    if (bob < 0 || bob >= 64) return;
+    int w = g_rs_host_bob_w[bob], h = g_rs_host_bob_h[bob];
+    if (w < 1 || h < 1) return;
+    uint32_t *px = (uint32_t *)malloc((size_t)(w * h) * sizeof(uint32_t));
+    if (!px) return;
+    for (int i = 0; i < w * h; i++) px[i] = (uint32_t)color;
+#ifdef __AMIGAOS68K_POSIX__
+    (void)amiga_gfx_bob_set_pixels((int)bob, px);
+#endif
+    free(px);
+}
+
+void rs_amiga_gfx_bob_update(int64_t bob, int64_t x, int64_t y, int64_t z, int visible) {
+#ifdef __AMIGAOS68K_POSIX__
+    amiga_gfx_bob_update_t rq;
+    memset(&rq, 0, sizeof(rq));
+    rq.handle = (int32_t)bob; rq.x = (int16_t)x; rq.y = (int16_t)y; rq.z_order = (int16_t)z;
+    rq.me_mask = 0xFFFF; rq.hit_mask = 0xFFFF; rq.visible = visible ? 1 : 0;
+    (void)amiga_gfx_bob_update(&rq);
+#else
+    (void)bob; (void)x; (void)y; (void)z; (void)visible;
+#endif
+}
+
+int64_t rs_amiga_gfx_bob_draw_all(int64_t scr) {
+#ifdef __AMIGAOS68K_POSIX__
+    return (int64_t)amiga_gfx_bob_draw_all((int)scr);
+#else
+    (void)scr; return 0;
+#endif
+}
+
+uint64_t rs_amiga_gfx_bob_collisions(void) {
+#ifdef __AMIGAOS68K_POSIX__
+    return (uint64_t)amiga_gfx_bob_collisions();
+#else
+    return 0ULL;
+#endif
+}
+
+RsString rs_amiga_gfx_gpu_info(void) {
+#ifdef __AMIGAOS68K_POSIX__
+    amiga_gpu_info_t gi;
+    memset(&gi, 0, sizeof(gi));
+    if (amiga_gpu_ctl(0, &gi, sizeof(gi)) == 0) {
+        char b[160];
+        snprintf(b, sizeof(b), "%s (0x%04x:0x%04x) VRAM=%uMiB caps=0x%x",
+                 gi.name, gi.vendor_id, gi.device_id, gi.vram_mb, gi.caps);
+        return rs_string_from(b);
+    }
+#endif
+    return rs_string_from("Host Software RTG (0x1234:0x1111) VRAM=16MiB caps=0x0");
+}
+
+/* ==================== Bundled Crate: amiga_sound ==================== */
+#define RS_AUDIO_RATE 22050
+#define RS_AUDIO_MAX_BYTES 65536
+
+static void rs_put_s16le(uint8_t *p, int16_t v) {
+    p[0] = (uint8_t)(v & 0xFF);
+    p[1] = (uint8_t)(((uint16_t)v >> 8) & 0xFF);
+}
+
+static double rs_osc(int64_t wf, double phase) {
+    double p = phase - floor(phase);
+    if (wf == 1) return p < 0.5 ? 1.0 : -1.0;
+    if (wf == 2) return p < 0.5 ? (4.0 * p - 1.0) : (3.0 - 4.0 * p);
+    if (wf == 3) return 2.0 * p - 1.0;
+    if (wf == 4) return rs_rand_f64() * 2.0 - 1.0;
+    return sin(6.283185307179586 * p);
+}
+
+static int64_t rs_play_pcm_s16le(uint8_t *pcm, uint32_t bytes, uint32_t rate) {
+    if (!pcm || bytes < 4U) return 0;
+#ifdef __AMIGAOS68K_POSIX__
+    int64_t total = 0;
+    for (uint32_t off = 0; off < bytes; off += RS_AUDIO_MAX_BYTES) {
+        uint32_t n = bytes - off;
+        if (n > RS_AUDIO_MAX_BYTES) n = RS_AUDIO_MAX_BYTES;
+        int rc = amiga_audio_ctl(0, pcm + off, n, rate);
+        if (rc < 0) return (int64_t)rc;
+        total += rc;
+    }
+    return total;
+#else
+    (void)rate;
+    return (int64_t)bytes;
+#endif
+}
+
+int64_t rs_amiga_sound_sample_rate(void) { return RS_AUDIO_RATE; }
+
+double rs_amiga_sound_note_freq(int64_t midi_note) {
+    return 440.0 * pow(2.0, ((double)midi_note - 69.0) / 12.0);
+}
+
+int64_t rs_amiga_sound_play_tone(double freq_hz, int64_t duration_ms, int64_t waveform, int64_t vol_pct) {
+    if (duration_ms < 1) duration_ms = 1;
+    if (duration_ms > 2000) duration_ms = 2000;
+    int frames = (int)((RS_AUDIO_RATE * duration_ms) / 1000);
+    if (frames < 1) frames = 1;
+    uint32_t bytes = (uint32_t)(frames * 4);
+    uint8_t *pcm = (uint8_t *)malloc(bytes);
+    if (!pcm) return -1;
+    double amp = (double)(vol_pct < 0 ? 0 : (vol_pct > 100 ? 100 : vol_pct)) / 100.0 * 24000.0;
+    double phase = 0.0, inc = freq_hz / (double)RS_AUDIO_RATE;
+    int atk = frames / 8; if (atk < 1) atk = 1; if (atk > 180) atk = 180;
+    int rel = frames / 4; if (rel < 1) rel = 1; if (rel > 440) rel = 440;
+    for (int i = 0; i < frames; i++) {
+        double env = 1.0;
+        if (i < atk) env = (double)i / (double)atk;
+        else if (i > frames - rel) env = (double)(frames - i) / (double)rel;
+        int16_t s = (int16_t)(rs_osc(waveform, phase) * env * amp);
+        phase += inc;
+        rs_put_s16le(pcm + i * 4, s);
+        rs_put_s16le(pcm + i * 4 + 2, s);
+    }
+    int64_t rc = rs_play_pcm_s16le(pcm, bytes, RS_AUDIO_RATE);
+    free(pcm);
+    return rc;
+}
+
+int64_t rs_amiga_sound_play_beep(double freq_hz, int64_t duration_ms) {
+    return rs_amiga_sound_play_tone(freq_hz, duration_ms, 0, 50);
+}
+
+int64_t rs_amiga_sound_play_boing(int64_t duration_ms) {
+    if (duration_ms < 20) duration_ms = 20;
+    if (duration_ms > 1000) duration_ms = 1000;
+    int frames = (int)((RS_AUDIO_RATE * duration_ms) / 1000);
+    uint32_t bytes = (uint32_t)(frames * 4);
+    uint8_t *pcm = (uint8_t *)malloc(bytes);
+    if (!pcm) return -1;
+    for (int i = 0; i < frames; i++) {
+        double t = (double)i / (double)RS_AUDIO_RATE;
+        double env = exp(-t * 14.0);
+        double f = 110.0 + 55.0 * exp(-t * 28.0);
+        double s = (0.7 * sin(6.283185307179586 * f * t) + 0.3 * sin(12.566370614359172 * f * t));
+        int16_t v = (int16_t)(s * env * 22000.0);
+        rs_put_s16le(pcm + i * 4, v);
+        rs_put_s16le(pcm + i * 4 + 2, v);
+    }
+    int64_t rc = rs_play_pcm_s16le(pcm, bytes, RS_AUDIO_RATE);
+    free(pcm);
+    return rc;
+}
+
+int64_t rs_amiga_sound_play_chord(double f1, double f2, double f3, int64_t duration_ms, int64_t vol_pct) {
+    if (duration_ms < 1) duration_ms = 1;
+    if (duration_ms > 2000) duration_ms = 2000;
+    int frames = (int)((RS_AUDIO_RATE * duration_ms) / 1000);
+    uint32_t bytes = (uint32_t)(frames * 4);
+    uint8_t *pcm = (uint8_t *)malloc(bytes);
+    if (!pcm) return -1;
+    double amp = (double)(vol_pct < 0 ? 0 : (vol_pct > 100 ? 100 : vol_pct)) / 100.0 * 9000.0;
+    double p1 = 0.0, p2 = 0.0, p3 = 0.0;
+    for (int i = 0; i < frames; i++) {
+        double env = 1.0;
+        if (i < 160) env = (double)i / 160.0;
+        else if (i > frames - 400) env = (double)(frames - i) / 400.0;
+        double sl = (rs_osc(2, p1) + 0.6 * rs_osc(2, p2)) * env * amp;
+        double sr = (rs_osc(2, p3) + 0.6 * rs_osc(2, p2)) * env * amp;
+        p1 += f1 / RS_AUDIO_RATE; p2 += f2 / RS_AUDIO_RATE; p3 += f3 / RS_AUDIO_RATE;
+        rs_put_s16le(pcm + i * 4, (int16_t)sl);
+        rs_put_s16le(pcm + i * 4 + 2, (int16_t)sr);
+    }
+    int64_t rc = rs_play_pcm_s16le(pcm, bytes, RS_AUDIO_RATE);
+    free(pcm);
+    return rc;
+}
+
+int64_t rs_amiga_sound_play_melody(const char *notes_csv, int64_t tempo_bpm) {
+    if (!notes_csv || !*notes_csv) return 0;
+    if (tempo_bpm < 30) tempo_bpm = 120;
+    int64_t note_ms = 60000 / tempo_bpm / 2;
+    if (note_ms < 20) note_ms = 20;
+    int64_t total = 0;
+    char *copy = rs_strdup(notes_csv);
+    char *tok = strtok(copy, ", ");
+    while (tok) {
+        int m = atoi(tok);
+        if (m > 0 && m < 128) total += rs_amiga_sound_play_tone(rs_amiga_sound_note_freq(m), note_ms, 2, 45);
+        tok = strtok(NULL, ", ");
+    }
+    free(copy);
+    return total;
+}
+
+int64_t rs_amiga_sound_midi_note(int64_t note, int64_t velocity, int64_t channel) {
+#ifdef __AMIGAOS68K_POSIX__
+    unsigned long packed = ((unsigned long)note & 0x7FUL) | (((unsigned long)velocity & 0x7FUL) << 8);
+    return (int64_t)amiga_audio_ctl(2, NULL, packed, (unsigned long)(channel & 0x0F));
+#else
+    (void)note; (void)velocity; (void)channel;
+    return 0;
+#endif
+}
+
+int rs_amiga_sound_midi_online(void) {
+#ifdef __AMIGAOS68K_POSIX__
+    return amiga_audio_ctl(3, NULL, 0UL, 0UL) > 0 ? 1 : 0;
+#else
+    return 1;
+#endif
+}
+
+int64_t rs_amiga_sound_capture_level(int64_t rate) {
+#ifdef __AMIGAOS68K_POSIX__
+    uint8_t buf[512];
+    int got = amiga_audio_ctl(1, buf, sizeof(buf), (unsigned long)(rate > 0 ? rate : RS_AUDIO_RATE));
+    if (got < 4) return 0;
+    int64_t peak = 0;
+    for (int i = 0; i + 1 < got; i += 2) {
+        int16_t s = (int16_t)(buf[i] | (buf[i + 1] << 8));
+        int64_t a = s < 0 ? -s : s;
+        if (a > peak) peak = a;
+    }
+    return peak;
+#else
+    (void)rate; return 0;
+#endif
 }

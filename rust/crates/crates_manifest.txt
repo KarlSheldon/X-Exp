@@ -3,6 +3,9 @@
 std|1.78.0-amix64|core|Rust 2021 standard library runtime (String, Vec, HashMap, Option, Result, fs, env, process, time, sync, net)
 arexx|1.0.0|amiga|AmI x64 ARexx host bridge (arexx::send, arexx::exec, arexx::ports)
 amiga|1.0.0|amiga|AmI x64 Workbench & Clipboard bridge (amiga::clip_read, amiga::clip_write, amiga::sys_info)
+amiga_sys|1.0.0|amiga|MC68060 system, Exec libraries, memory, tasks, DataTypes, clipboard, net, USB & I/O
+amiga_gfx|1.0.0|amiga|MC68060 Windows, 2D Canvas, 8x8 text, Z-order Screens, Sprites, BOBs & GPU info
+amiga_sound|1.0.0|amiga|MC68060 AHI PCM audio, waveform synthesis, chords, Boing, melodies & USB MIDI
 serde_json|1.0.120|data|JSON validation, escaping, and key/value extraction helpers
 rand|0.8.5|math|Fast 64-bit xorshift64* PRNG (u64, range, f64, seed)
 sha2|0.10.8|crypto|FIPS 180-4 SHA-256 cryptographic digest (hex)

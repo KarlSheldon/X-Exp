@@ -106,20 +106,46 @@ static const rs_help_topic_t g_topics[] = {
         "std::process: run(cmd), exit(code)"
     },
     {
-        "crates", "Library", "Bundled Crates",
+        "crates", "Library", "Bundled Crates (14)",
         "Offline Bundled Crates (/usr/lib/rust/crates/)\n"
         "==============================================\n\n"
-        "  std        1.78.0-amix64  Core runtime & POSIX stdlib\n"
-        "  arexx      1.0.0          arexx::send(port, cmd), exec, ports\n"
-        "  amiga      1.0.0          amiga::clip_read, clip_write, sys_info\n"
-        "  serde_json 1.0.120        is_valid, get_str, get_i64, kv_str\n"
-        "  rand       0.8.5          seed, u64, range(lo, hi), f64\n"
-        "  sha2       0.10.8         sha2::sha256(s) (FIPS 180-4 hex)\n"
-        "  crc32      1.2.0          crc32::hash(s) (IEEE 802.3)\n"
-        "  regex      1.10.6         is_match(pat, s), find(pat, s)\n"
-        "  chrono     0.4.38         chrono::now() RFC-3339, timestamp()\n"
-        "  flate2     1.0.30         adler32(s), crc32(s)\n"
-        "  clap       4.5.9          has_flag(f), opt(f, def)"
+        "  std         1.78.0-amix64  Core runtime & POSIX stdlib\n"
+        "  arexx       1.0.0          arexx::send(port, cmd), exec, ports\n"
+        "  amiga       1.0.0          amiga::clip_read, clip_write, sys_info\n"
+        "  amiga_sys   1.0.0          MC68060 CPU, mem, tasks, libs, DT, I/O\n"
+        "  amiga_gfx   1.0.0          Windows, Canvas, Screens, Sprites, BOBs\n"
+        "  amiga_sound 1.0.0          AHI PCM, synth, chords, Boing, MIDI\n"
+        "  serde_json  1.0.120        is_valid, get_str, get_i64, kv_str\n"
+        "  rand        0.8.5          seed, u64, range(lo, hi), f64\n"
+        "  sha2        0.10.8         sha2::sha256(s) (FIPS 180-4 hex)\n"
+        "  crc32       1.2.0          crc32::hash(s) (IEEE 802.3)\n"
+        "  regex       1.10.6         is_match(pat, s), find(pat, s)\n"
+        "  chrono      0.4.38         chrono::now() RFC-3339, timestamp()\n"
+        "  flate2      1.0.30         adler32(s), crc32(s)\n"
+        "  clap        4.5.9          has_flag(f), opt(f, def)"
+    },
+    {
+        "amiga68k", "Amiga 68060", "System, Graphics & Sound Crates",
+        "Amiga 68060 Native Crates (SYS_AMIGA_LVO #499)\n"
+        "==============================================\n\n"
+        "amiga_sys:\n"
+        "  cpu_info(), cpu_profile(), cpu_cycles()\n"
+        "  mem_free(), mem_fast(), hmem_free_mib(), mem_summary()\n"
+        "  task_count(), sysbase(), open_library(name, ver), close_library(b)\n"
+        "  dt_probe(path), usb_count(), net_info(), printer_status()\n"
+        "  clip_read(), clip_write(txt), clip_clear(), downloads_dir()\n\n"
+        "amiga_gfx:\n"
+        "  rgb(r,g,b), argb(a,r,g,b), gpu_info()\n"
+        "  win_open(t,w,h), win_clear, win_pixel, win_line, win_rect,\n"
+        "  win_fill_rect, win_circle, win_fill_circle, win_text,\n"
+        "  win_present(w), win_poll_event(w,ms), win_close(w)\n"
+        "  scr_open/close/to_front/to_back/move/count/is_front\n"
+        "  spr_alloc/free/fill_circle/move/show/collisions\n"
+        "  bob_create/destroy/fill_rect/update/draw_all/collisions\n\n"
+        "amiga_sound:\n"
+        "  play_tone(freq, ms, wf, vol), play_beep(freq, ms), play_boing(ms)\n"
+        "  play_chord(f1,f2,f3, ms, vol), play_melody(csv, bpm)\n"
+        "  midi_note(n, vel, ch), midi_online(), capture_level(rate)"
     },
     {
         "cargo", "Toolchain", "Cargo & rustc CLI",

@@ -76,10 +76,11 @@ static int cmd_tree(void) {
     const char *manifest = "/usr/lib/rust/crates/crates_manifest.txt";
     FILE *f = fopen(manifest, "rb");
     if (!f) {
-        printf("|-- std v1.78.0-amix64\n|-- arexx v1.0.0\n|-- amiga v1.0.0\n"
-               "|-- serde_json v1.0.120\n|-- rand v0.8.5\n|-- sha2 v0.10.8\n"
-               "|-- crc32 v1.2.0\n|-- regex v1.10.6\n|-- chrono v0.4.38\n"
-               "|-- flate2 v1.0.30\n`-- clap v4.5.9\n");
+        printf("|-- std         v1.78.0-amix64\n|-- arexx       v1.0.0\n|-- amiga       v1.0.0\n"
+               "|-- amiga_sys   v1.0.0\n|-- amiga_gfx   v1.0.0\n|-- amiga_sound v1.0.0\n"
+               "|-- serde_json  v1.0.120\n|-- rand        v0.8.5\n|-- sha2        v0.10.8\n"
+               "|-- crc32       v1.2.0\n|-- regex       v1.10.6\n|-- chrono      v0.4.38\n"
+               "|-- flate2      v1.0.30\n|-- clap        v4.5.9\n");
         return 0;
     }
     char line[256];
@@ -89,7 +90,7 @@ static int cmd_tree(void) {
         char *vr = strtok(NULL, "|");
         char *cat = strtok(NULL, "|");
         char *desc = strtok(NULL, "\n");
-        if (nm && vr) printf("|-- %-10s v%-14s [%-8s] - %s\n", nm, vr, cat ? cat : "", desc ? desc : "");
+        if (nm && vr) printf("|-- %-11s v%-14s [%-8s] - %s\n", nm, vr, cat ? cat : "", desc ? desc : "");
     }
     fclose(f);
     return 0;

@@ -547,6 +547,28 @@ def main():
                     "  '/usr/bin/aipyide --rexx-cmd \"HELP arexx\"'\n"
                     "END\n"
                 )
+        _repo_aw = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        _bridge_so = os.path.join(build_dir, "libamiga_bridge.so")
+        if os.path.isfile(_bridge_so):
+            os.makedirs(os.path.join(sys_dir, "usr", "lib"), exist_ok=True)
+            shutil.copy2(_bridge_so, os.path.join(sys_dir, "usr", "lib", "libamiga_bridge.so"))
+            print("[mkusbimg] Staged /usr/lib/libamiga_bridge.so")
+        _bw_py = os.path.join(_repo_aw, "python", "amiga_wheels", "build_wheels.py")
+        _py_sp = os.path.join(sys_dir, "usr", "lib", "python3.12", "site-packages")
+        _py_wh = os.path.join(sys_dir, "usr", "share", "python-wheels")
+        if os.path.isfile(_bw_py) and os.path.isdir(_py_sp):
+            subprocess.check_call([
+                sys.executable, _bw_py,
+                "--wheelhouse", _py_wh,
+                "--site-packages", _py_sp,
+                "--install-arexx",
+            ])
+            print("[mkusbimg] Staged 4 Amiga 68060 Python wheels (amiga_sys, amiga_gfx, amiga_sound, amiga)")
+        _py_native_so = os.path.join(build_dir, "_amiga_native.cpython-312-m68k-linux-gnu.so")
+        _py_asys_dir = os.path.join(_py_sp, "amiga_sys")
+        if os.path.isfile(_py_native_so) and os.path.isdir(_py_asys_dir):
+            shutil.copy2(_py_native_so, os.path.join(_py_asys_dir, "_amiga_native.cpython-312-m68k-linux-gnu.so"))
+            print("[mkusbimg] Staged amiga_sys/_amiga_native.cpython-312-m68k-linux-gnu.so")
         if os.path.isfile(os.path.join(sys_dir, "usr", "bin", "rustc")):
             _repo_rs = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
             ub = os.path.join(sys_dir, "usr", "bin")

@@ -138,6 +138,10 @@ static rs_type_t infer_cg_type(cg_state_t *G, const rs_node_t *n) {
             if (strcmp(nm, "String::from") == 0 || strcmp(nm, "String::new") == 0 ||
                 strcmp(nm, "arexx::send") == 0 || strcmp(nm, "arexx::exec") == 0 || strcmp(nm, "arexx::ports") == 0 ||
                 strcmp(nm, "amiga::clip_read") == 0 || strcmp(nm, "amiga::sys_info") == 0 ||
+                strcmp(nm, "amiga_sys::cpu_info") == 0 || strcmp(nm, "amiga_sys::mem_summary") == 0 ||
+                strcmp(nm, "amiga_sys::dt_probe") == 0 || strcmp(nm, "amiga_sys::net_info") == 0 ||
+                strcmp(nm, "amiga_sys::printer_status") == 0 || strcmp(nm, "amiga_sys::downloads_dir") == 0 ||
+                strcmp(nm, "amiga_sys::clip_read") == 0 || strcmp(nm, "amiga_gfx::gpu_info") == 0 ||
                 strcmp(nm, "sha2::sha256") == 0 || strcmp(nm, "chrono::now") == 0 ||
                 strcmp(nm, "clap::opt") == 0 || strcmp(nm, "serde_json::escape") == 0 ||
                 strcmp(nm, "serde_json::kv_str") == 0 || strcmp(nm, "serde_json::kv_i64") == 0) {
@@ -145,11 +149,16 @@ static rs_type_t infer_cg_type(cg_state_t *G, const rs_node_t *n) {
             }
             if (strcmp(nm, "Vec::new") == 0) { t.kind = TY_VEC; return t; }
             if (strcmp(nm, "HashMap::new") == 0) { t.kind = TY_MAP; return t; }
-            if (strcmp(nm, "rand::f64") == 0) { t.kind = TY_F64; return t; }
+            if (strcmp(nm, "rand::f64") == 0 || strcmp(nm, "amiga_sound::note_freq") == 0) { t.kind = TY_F64; return t; }
             if (strcmp(nm, "rand::u64") == 0 || strcmp(nm, "crc32::hash") == 0 ||
+                strcmp(nm, "amiga_sys::cpu_cycles") == 0 || strcmp(nm, "amiga_sys::sysbase") == 0 ||
+                strcmp(nm, "amiga_sys::open_library") == 0 ||
+                strcmp(nm, "amiga_gfx::spr_collisions") == 0 || strcmp(nm, "amiga_gfx::bob_collisions") == 0 ||
                 strcmp(nm, "flate2::adler32") == 0 || strcmp(nm, "flate2::crc32") == 0) { t.kind = TY_U64; return t; }
             if (strcmp(nm, "serde_json::is_valid") == 0 || strcmp(nm, "regex::is_match") == 0 ||
-                strcmp(nm, "clap::has_flag") == 0 || strcmp(nm, "amiga::clip_write") == 0) { t.kind = TY_BOOL; return t; }
+                strcmp(nm, "clap::has_flag") == 0 || strcmp(nm, "amiga::clip_write") == 0 ||
+                strcmp(nm, "amiga_sys::clip_write") == 0 || strcmp(nm, "amiga_gfx::scr_is_front") == 0 ||
+                strcmp(nm, "amiga_sound::midi_online") == 0) { t.kind = TY_BOOL; return t; }
             if (strcmp(nm, "serde_json::get_str") == 0 || strcmp(nm, "regex::find") == 0) {
                 t.kind = TY_OPTION; strcpy(t.name, "Option<String>"); return t;
             }
@@ -381,6 +390,115 @@ static void emit_call(cg_state_t *G, const rs_node_t *n) {
             fputs("rs_amiga_clip_write(", G->out); emit_as_cstr(G, n->kids[0]); fputs(")", G->out); return;
         }
         if (strcmp(nm, "amiga::sys_info") == 0) { fputs("rs_amiga_sys_info()", G->out); return; }
+        /* Bundled Crate: amiga_sys */
+        if (strcmp(nm, "amiga_sys::cpu_info") == 0) { fputs("rs_amiga_sys_cpu_info()", G->out); return; }
+        if (strcmp(nm, "amiga_sys::cpu_profile") == 0) { fputs("rs_amiga_sys_cpu_profile()", G->out); return; }
+        if (strcmp(nm, "amiga_sys::cpu_cycles") == 0) { fputs("rs_amiga_sys_cpu_cycles()", G->out); return; }
+        if (strcmp(nm, "amiga_sys::mem_free") == 0) { fputs("rs_amiga_sys_mem_free()", G->out); return; }
+        if (strcmp(nm, "amiga_sys::mem_fast") == 0) { fputs("rs_amiga_sys_mem_fast()", G->out); return; }
+        if (strcmp(nm, "amiga_sys::hmem_free_mib") == 0) { fputs("rs_amiga_sys_hmem_free_mib()", G->out); return; }
+        if (strcmp(nm, "amiga_sys::mem_summary") == 0) { fputs("rs_amiga_sys_mem_summary()", G->out); return; }
+        if (strcmp(nm, "amiga_sys::task_count") == 0) { fputs("rs_amiga_sys_task_count()", G->out); return; }
+        if (strcmp(nm, "amiga_sys::sysbase") == 0) { fputs("rs_amiga_sys_sysbase()", G->out); return; }
+        if (strcmp(nm, "amiga_sys::open_library") == 0 && n->nkids >= 2) {
+            fputs("rs_amiga_sys_open_library(", G->out); emit_as_cstr(G, n->kids[0]); fputs(", (int64_t)(", G->out); emit_expr(G, n->kids[1]); fputs("))", G->out); return;
+        }
+        if (strcmp(nm, "amiga_sys::close_library") == 0 && n->nkids >= 1) {
+            fputs("rs_amiga_sys_close_library((uint64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("))", G->out); return;
+        }
+        if (strcmp(nm, "amiga_sys::dt_probe") == 0 && n->nkids >= 1) {
+            fputs("rs_amiga_sys_dt_probe(", G->out); emit_as_cstr(G, n->kids[0]); fputs(")", G->out); return;
+        }
+        if (strcmp(nm, "amiga_sys::usb_count") == 0) { fputs("rs_amiga_sys_usb_count()", G->out); return; }
+        if (strcmp(nm, "amiga_sys::net_info") == 0) { fputs("rs_amiga_sys_net_info()", G->out); return; }
+        if (strcmp(nm, "amiga_sys::printer_status") == 0) { fputs("rs_amiga_sys_printer_status()", G->out); return; }
+        if (strcmp(nm, "amiga_sys::downloads_dir") == 0) { fputs("rs_amiga_sys_downloads_dir()", G->out); return; }
+        if (strcmp(nm, "amiga_sys::clip_read") == 0) { fputs("rs_amiga_sys_clip_read()", G->out); return; }
+        if (strcmp(nm, "amiga_sys::clip_write") == 0 && n->nkids >= 1) {
+            fputs("rs_amiga_sys_clip_write(", G->out); emit_as_cstr(G, n->kids[0]); fputs(")", G->out); return;
+        }
+        if (strcmp(nm, "amiga_sys::clip_clear") == 0) { fputs("rs_amiga_sys_clip_clear()", G->out); return; }
+        if (strcmp(nm, "amiga_sys::wb_open_file") == 0 && n->nkids >= 1) {
+            fputs("rs_amiga_sys_wb_open_file(", G->out); emit_as_cstr(G, n->kids[0]); fputs(")", G->out); return;
+        }
+        if (strcmp(nm, "amiga_sys::wb_open_drawer") == 0 && n->nkids >= 1) {
+            fputs("rs_amiga_sys_wb_open_drawer(", G->out); emit_as_cstr(G, n->kids[0]); fputs(")", G->out); return;
+        }
+        if (strcmp(nm, "amiga_sys::print_file") == 0 && n->nkids >= 1) {
+            fputs("rs_amiga_sys_print_file(", G->out); emit_as_cstr(G, n->kids[0]); fputs(")", G->out); return;
+        }
+        /* Bundled Crate: amiga_gfx */
+        if (strcmp(nm, "amiga_gfx::rgb") == 0 && n->nkids >= 3) {
+            fputs("rs_amiga_gfx_rgb((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[1]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[2]); fputs("))", G->out); return;
+        }
+        if (strcmp(nm, "amiga_gfx::argb") == 0 && n->nkids >= 4) {
+            fputs("rs_amiga_gfx_argb((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[1]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[2]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[3]); fputs("))", G->out); return;
+        }
+        if (strcmp(nm, "amiga_gfx::win_open") == 0 && n->nkids >= 3) {
+            fputs("rs_amiga_gfx_win_open(", G->out); emit_as_cstr(G, n->kids[0]); fputs(", (int64_t)(", G->out); emit_expr(G, n->kids[1]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[2]); fputs("))", G->out); return;
+        }
+        if (strcmp(nm, "amiga_gfx::win_close") == 0 && n->nkids >= 1) { fputs("rs_amiga_gfx_win_close((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_gfx::win_set_title") == 0 && n->nkids >= 2) { fputs("rs_amiga_gfx_win_set_title((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("), ", G->out); emit_as_cstr(G, n->kids[1]); fputs(")", G->out); return; }
+        if (strcmp(nm, "amiga_gfx::win_clear") == 0 && n->nkids >= 2) { fputs("rs_amiga_gfx_win_clear((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[1]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_gfx::win_pixel") == 0 && n->nkids >= 4) {
+            fputs("rs_amiga_gfx_win_pixel((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[1]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[2]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[3]); fputs("))", G->out); return;
+        }
+        if (strcmp(nm, "amiga_gfx::win_line") == 0 && n->nkids >= 6) {
+            fputs("rs_amiga_gfx_win_line((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[1]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[2]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[3]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[4]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[5]); fputs("))", G->out); return;
+        }
+        if (strcmp(nm, "amiga_gfx::win_rect") == 0 && n->nkids >= 6) {
+            fputs("rs_amiga_gfx_win_rect((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[1]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[2]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[3]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[4]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[5]); fputs("))", G->out); return;
+        }
+        if (strcmp(nm, "amiga_gfx::win_fill_rect") == 0 && n->nkids >= 6) {
+            fputs("rs_amiga_gfx_win_fill_rect((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[1]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[2]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[3]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[4]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[5]); fputs("))", G->out); return;
+        }
+        if (strcmp(nm, "amiga_gfx::win_circle") == 0 && n->nkids >= 5) {
+            fputs("rs_amiga_gfx_win_circle((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[1]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[2]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[3]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[4]); fputs("))", G->out); return;
+        }
+        if (strcmp(nm, "amiga_gfx::win_fill_circle") == 0 && n->nkids >= 5) {
+            fputs("rs_amiga_gfx_win_fill_circle((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[1]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[2]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[3]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[4]); fputs("))", G->out); return;
+        }
+        if (strcmp(nm, "amiga_gfx::win_text") == 0 && n->nkids >= 5) {
+            fputs("rs_amiga_gfx_win_text((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[1]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[2]); fputs("), ", G->out); emit_as_cstr(G, n->kids[3]); fputs(", (int64_t)(", G->out); emit_expr(G, n->kids[4]); fputs("))", G->out); return;
+        }
+        if (strcmp(nm, "amiga_gfx::win_present") == 0 && n->nkids >= 1) { fputs("rs_amiga_gfx_win_present((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_gfx::win_poll_event") == 0 && n->nkids >= 2) { fputs("rs_amiga_gfx_win_poll_event((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[1]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_gfx::win_event_x") == 0) { fputs("rs_amiga_gfx_win_event_x()", G->out); return; }
+        if (strcmp(nm, "amiga_gfx::win_event_y") == 0) { fputs("rs_amiga_gfx_win_event_y()", G->out); return; }
+        if (strcmp(nm, "amiga_gfx::win_event_code") == 0) { fputs("rs_amiga_gfx_win_event_code()", G->out); return; }
+        if (strcmp(nm, "amiga_gfx::scr_open") == 0 && n->nkids >= 4) {
+            fputs("rs_amiga_gfx_scr_open(", G->out); emit_as_cstr(G, n->kids[0]); fputs(", (int64_t)(", G->out); emit_expr(G, n->kids[1]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[2]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[3]); fputs("))", G->out); return;
+        }
+        if (strcmp(nm, "amiga_gfx::scr_close") == 0 && n->nkids >= 1) { fputs("rs_amiga_gfx_scr_close((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_gfx::scr_to_front") == 0 && n->nkids >= 1) { fputs("rs_amiga_gfx_scr_to_front((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_gfx::scr_to_back") == 0 && n->nkids >= 1) { fputs("rs_amiga_gfx_scr_to_back((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_gfx::scr_move") == 0 && n->nkids >= 3) { fputs("rs_amiga_gfx_scr_move((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[1]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[2]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_gfx::scr_count") == 0) { fputs("rs_amiga_gfx_scr_count()", G->out); return; }
+        if (strcmp(nm, "amiga_gfx::scr_is_front") == 0 && n->nkids >= 1) { fputs("rs_amiga_gfx_scr_is_front((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_gfx::spr_alloc") == 0 && n->nkids >= 4) { fputs("rs_amiga_gfx_spr_alloc((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[1]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[2]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[3]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_gfx::spr_free") == 0 && n->nkids >= 1) { fputs("rs_amiga_gfx_spr_free((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_gfx::spr_fill_circle") == 0 && n->nkids >= 2) { fputs("rs_amiga_gfx_spr_fill_circle((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[1]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_gfx::spr_move") == 0 && n->nkids >= 3) { fputs("rs_amiga_gfx_spr_move((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[1]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[2]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_gfx::spr_show") == 0 && n->nkids >= 2) { fputs("rs_amiga_gfx_spr_show((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("), (int)(", G->out); emit_expr(G, n->kids[1]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_gfx::spr_collisions") == 0 && n->nkids >= 1) { fputs("rs_amiga_gfx_spr_collisions((int)(", G->out); emit_expr(G, n->kids[0]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_gfx::bob_create") == 0 && n->nkids >= 4) { fputs("rs_amiga_gfx_bob_create((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[1]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[2]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[3]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_gfx::bob_destroy") == 0 && n->nkids >= 1) { fputs("rs_amiga_gfx_bob_destroy((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_gfx::bob_fill_rect") == 0 && n->nkids >= 2) { fputs("rs_amiga_gfx_bob_fill_rect((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[1]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_gfx::bob_update") == 0 && n->nkids >= 5) { fputs("rs_amiga_gfx_bob_update((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[1]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[2]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[3]); fputs("), (int)(", G->out); emit_expr(G, n->kids[4]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_gfx::bob_draw_all") == 0 && n->nkids >= 1) { fputs("rs_amiga_gfx_bob_draw_all((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_gfx::bob_collisions") == 0) { fputs("rs_amiga_gfx_bob_collisions()", G->out); return; }
+        if (strcmp(nm, "amiga_gfx::gpu_info") == 0) { fputs("rs_amiga_gfx_gpu_info()", G->out); return; }
+        /* Bundled Crate: amiga_sound */
+        if (strcmp(nm, "amiga_sound::play_tone") == 0 && n->nkids >= 4) { fputs("rs_amiga_sound_play_tone((double)(", G->out); emit_expr(G, n->kids[0]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[1]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[2]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[3]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_sound::play_beep") == 0 && n->nkids >= 2) { fputs("rs_amiga_sound_play_beep((double)(", G->out); emit_expr(G, n->kids[0]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[1]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_sound::play_boing") == 0 && n->nkids >= 1) { fputs("rs_amiga_sound_play_boing((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_sound::play_chord") == 0 && n->nkids >= 5) { fputs("rs_amiga_sound_play_chord((double)(", G->out); emit_expr(G, n->kids[0]); fputs("), (double)(", G->out); emit_expr(G, n->kids[1]); fputs("), (double)(", G->out); emit_expr(G, n->kids[2]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[3]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[4]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_sound::play_melody") == 0 && n->nkids >= 2) { fputs("rs_amiga_sound_play_melody(", G->out); emit_as_cstr(G, n->kids[0]); fputs(", (int64_t)(", G->out); emit_expr(G, n->kids[1]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_sound::midi_note") == 0 && n->nkids >= 3) { fputs("rs_amiga_sound_midi_note((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[1]); fputs("), (int64_t)(", G->out); emit_expr(G, n->kids[2]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_sound::midi_online") == 0) { fputs("rs_amiga_sound_midi_online()", G->out); return; }
+        if (strcmp(nm, "amiga_sound::capture_level") == 0 && n->nkids >= 1) { fputs("rs_amiga_sound_capture_level((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("))", G->out); return; }
+        if (strcmp(nm, "amiga_sound::sample_rate") == 0) { fputs("rs_amiga_sound_sample_rate()", G->out); return; }
+        if (strcmp(nm, "amiga_sound::note_freq") == 0 && n->nkids >= 1) { fputs("rs_amiga_sound_note_freq((int64_t)(", G->out); emit_expr(G, n->kids[0]); fputs("))", G->out); return; }
         if (strcmp(nm, "serde_json::is_valid") == 0 && n->nkids >= 1) {
             fputs("rs_json_is_valid(", G->out); emit_as_cstr(G, n->kids[0]); fputs(")", G->out); return;
         }

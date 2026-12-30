@@ -47,18 +47,18 @@ def main() -> int:
 
         ok1, _ = step("rustc --version", ("rustc 1.78",), 30)
         ok2, _ = step("cargo --version", ("cargo 1.78",), 30)
-        ok3, _ = step("cargo tree", ("serde_json",), 30)
+        ok3, _ = step("cargo tree", ("serde_json", "amiga_sys", "amiga_gfx", "amiga_sound"), 30)
         ok4, _ = step("rustc --emit=check /sys/Examples/Rust/hello_amix64.rs", ("Finished check",), 45)
         ok4b, _ = step('sh -c "RUSTC_CC=echo rustc -o /tmp/rs_hello /sys/Examples/Rust/hello_amix64.rs"',
                        ("librust_std.a", "libamiga_elf.a", "-m68060"), 45)
-        ok5, _ = step("rustc --emit=check /sys/Examples/Rust/crates_demo.rs", ("Finished check",), 45)
-        ok5b, _ = step("rustc --emit=c -o /tmp/crates_demo.c /sys/Examples/Rust/crates_demo.rs", (), 45)
+        ok5, _ = step("rustc --emit=check /sys/Examples/Rust/amiga_68060_demo.rs", ("Finished check",), 45)
+        ok5b, _ = step("rustc --emit=c -o /tmp/amiga_68060_demo.c /sys/Examples/Rust/amiga_68060_demo.rs", (), 45)
         ok6, _ = step('sh -c "rm -rf /tmp/rtest && cargo new /tmp/rtest && cd /tmp/rtest && cargo check && cargo fmt --check && cargo doc"',
                       ("Finished",), 90)
         ok7, _ = step('airustide --rexx-cmd "STATUS"', ("OK file=",), 30)
         ok8, _ = step('airustide --rexx-cmd "CHECK"', ("OK 0 errors",), 45)
         ok9, _ = step('airustide --rexx-cmd "HELP ownership"', ("Ownership",), 30)
-        ok10, _ = step('airustide --rexx-cmd "CRATES"', ("11 crates",), 30)
+        ok10, _ = step('airustide --rexx-cmd "CRATES"', ("14 crates",), 30)
         ok11, _ = step('airustide --rexx-cmd "COPY"', ("OK copied",), 30)
         ok12, _ = step('airustide --rexx-cmd "PASTE"', ("OK pasted",), 30)
 

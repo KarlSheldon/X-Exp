@@ -60,6 +60,7 @@ static void test_help_db(void) {
     assert(py_help_topic_count() >= 8);
     assert(py_help_find_topic("arexx") >= 0);
     assert(py_help_find_topic("wheels") >= 0);
+    assert(py_help_find_topic("amiga68k") >= 0);
     assert(py_help_find_topic("github") >= 0);
     char buf[1024];
     int hits = py_help_search_summary("sqlite", buf, sizeof(buf));

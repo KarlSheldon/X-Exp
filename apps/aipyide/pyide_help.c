@@ -103,6 +103,7 @@ static const py_help_topic_t g_topics[] = {
         "=======================================================\n"
         "Cached offline in: /usr/share/python-wheels/\n"
         "\n"
+        "AmI x64   : amiga, amiga_sys, amiga_gfx, amiga_sound, arexx\n"
         "Packaging : pip, setuptools, wheel, packaging\n"
         "HTTP/Web  : requests, urllib3, certifi, idna, charset-normalizer,\n"
         "            httpx, httpcore, h11, anyio, sniffio\n"
@@ -117,6 +118,27 @@ static const py_help_topic_t g_topics[] = {
         "\n"
         "Offline install:\n"
         "  pip install --no-index --find-links=/usr/share/python-wheels <pkg>\n"
+    },
+    {
+        "amiga68k", "AmI x64", "Amiga 68060 System, Gfx & Sound",
+        "AmI x64 Python Wheels (/usr/lib/libamiga_bridge.so)\n"
+        "===================================================\n"
+        "import amiga  # re-exports amiga.sys, amiga.gfx, amiga.sound, arexx\n"
+        "\n"
+        "amiga_sys:\n"
+        "  cpu_info(), mem_info(), list_tasks(), sysbase()\n"
+        "  open_library(name), lvo_call(base, neg_lvo, regs14)\n"
+        "  clip_read()/clip_write(), dt_probe(), dt_decode_argb()\n"
+        "  net_info(), usb_devices(), printer_status(), rexx_send()\n"
+        "\n"
+        "amiga_gfx:\n"
+        "  Canvas (lines, rects, circles, gradients, 8x8 text, blit)\n"
+        "  Window, Screen (Z-order), Sprite, Bob, gpu_info(), mesa_info()\n"
+        "\n"
+        "amiga_sound:\n"
+        "  play_pcm(), play_tone(), play_beep(), play_boing()\n"
+        "  play_chord(), play_melody(), play_wav(), PaulaMixer\n"
+        "  midi_note(), midi_online(), capture_pcm()\n"
     },
     {
         "github", "GitHub", "Git & GitHub Support",

@@ -637,7 +637,7 @@ static int handle_rexx_cmd(const char *raw, char *rep, size_t rcap, int *quit_fl
     if (strcasecmp(cmd, "TEST") == 0) { int rc = run_rust_action("test"); snprintf(rep, rcap, rc == 0 ? "OK tests passed" : "ERR tests failed"); return rc; }
     if (strcasecmp(cmd, "FMT") == 0)  { int rc = run_rust_action("fmt"); snprintf(rep, rcap, rc == 0 ? "OK formatted" : "ERR fmt"); return rc; }
     if (strcasecmp(cmd, "DOC") == 0)  { int rc = run_rust_action("doc"); snprintf(rep, rcap, rc == 0 ? "OK doc" : "ERR doc"); return rc; }
-    if (strcasecmp(cmd, "CRATES") == 0) { cargo_refresh_crates(); g_view = VIEW_CARGO; snprintf(rep, rcap, "OK 11 crates bundled"); return 0; }
+    if (strcasecmp(cmd, "CRATES") == 0) { cargo_refresh_crates(); g_view = VIEW_CARGO; snprintf(rep, rcap, "OK 14 crates bundled"); return 0; }
     if (strcasecmp(cmd, "HELP") == 0) {
         int idx = rs_help_find_topic(*arg ? arg : "quickstart");
         if (idx >= 0) { g_help_idx = idx; g_help_use_custom = 0; g_view = VIEW_HELP; snprintf(rep, rcap, "OK %s", rs_help_get_topic(idx)->title); }
@@ -836,7 +836,7 @@ static void render_modal(void) {
     if (g_modal == MOD_ABOUT) {
         draw_str(mx + 18, my + 44, "AmI x64 RustIDE 1.0 - Rust 2021 IDE for MC68060", t->fg_accent, 58);
         draw_str(mx + 18, my + 70, "rustc 1.78.0-amix64 + cargo + rustfmt + rustdoc", t->fg, 58);
-        draw_str(mx + 18, my + 94, "10 bundled crates (arexx, amiga, serde_json, sha2...)", t->fg, 58);
+        draw_str(mx + 18, my + 94, "13 bundled crates (amiga_sys, gfx, sound, arexx...)", t->fg, 58);
         draw_str(mx + 18, my + 118, "Full Clipboard | ARexx RUSTIDE.1 | GPLv3 / MIT", t->fg_dim, 58);
         draw_btn(mx + mw - 104, my + mh - 36, 86, 24, "OK", t->bg_btn_accent, 0xFFFFFFFFU);
         return;
