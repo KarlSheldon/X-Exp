@@ -84,8 +84,37 @@ uint8_t mapCh(unsigned char c) {
     return '?';
 }
 
+// Render 8x16 glyph rows including Latin-1 accented characters (0xA0..0xFF)
+void glyphRows(uint8_t c, uint8_t rows[16]) {
+    if (c < 0x80) { bp_glyph_rows(c < 0x20 ? (uint8_t)' ' : c, rows); return; }
+    if (c == 0xA0) { memset(rows, 0, 16); return; }
+    if (c == 0xA3) { static const uint8_t r[16]={0,0,0x3c,0x66,0x60,0x60,0xf8,0x60,0x60,0x60,0x60,0xfe,0,0,0,0}; memcpy(rows,r,16); return; }
+    if (c == 0xB0) { static const uint8_t r[16]={0,0x18,0x24,0x24,0x18,0,0,0,0,0,0,0,0,0,0,0}; memcpy(rows,r,16); return; }
+    if (c == 0xDF) { bp_glyph_rows('B', rows); return; }
+    uint8_t base = mapCh(c);
+    // dotless i for accented lowercase i
+    if (c >= 0xEC && c <= 0xEF) { static const uint8_t r[16]={0,0,0,0,0,0x38,0x18,0x18,0x18,0x18,0x18,0x3c,0,0,0,0}; memcpy(rows,r,16); }
+    else bp_glyph_rows(base, rows);
+    bool up = (c >= 0xC0 && c <= 0xDD);
+    int r1 = up ? 0 : 1, r2 = up ? 1 : 2;
+    // acute: C1 C9 CD D3 DA DD / E1 E9 ED F3 FA FD
+    if (c==0xC1||c==0xC9||c==0xCD||c==0xD3||c==0xDA||c==0xDD||c==0xE1||c==0xE9||c==0xED||c==0xF3||c==0xFA||c==0xFD) { rows[r1]|=0x0C; rows[r2]|=0x18; }
+    // grave: C0 C8 CC D2 D9 / E0 E8 EC F2 F9
+    else if (c==0xC0||c==0xC8||c==0xCC||c==0xD2||c==0xD9||c==0xE0||c==0xE8||c==0xEC||c==0xF2||c==0xF9) { rows[r1]|=0x30; rows[r2]|=0x18; }
+    // circumflex: C2 CA CE D4 DB / E2 EA EE F4 FB
+    else if (c==0xC2||c==0xCA||c==0xCE||c==0xD4||c==0xDB||c==0xE2||c==0xEA||c==0xEE||c==0xF4||c==0xFB) { rows[r1]|=0x18; rows[r2]|=0x24; }
+    // umlaut: C4 CB CF D6 DC / E4 EB EF F6 FC FF
+    else if (c==0xC4||c==0xCB||c==0xCF||c==0xD6||c==0xDC||c==0xE4||c==0xEB||c==0xEF||c==0xF6||c==0xFC||c==0xFF) { rows[r2]|=0x66; }
+    // tilde: C3 D1 D5 / E3 F1 F5
+    else if (c==0xC3||c==0xD1||c==0xD5||c==0xE3||c==0xF1||c==0xF5) { rows[r1]|=0x32; rows[r2]|=0x4C; }
+    // ring: C5 / E5
+    else if (c==0xC5||c==0xE5) { rows[r1]|=0x18; rows[r1+1]|=0x24; rows[r1+2]|=0x18; }
+    // cedilla: C7 / E7
+    else if (c==0xC7||c==0xE7) { rows[12]|=0x18; rows[13]|=0x0C; rows[14]|=0x38; }
+}
+
 void glyph(int x, int y, uint8_t ch, uint32_t fg, bool bold = false, bool ital = false, bool under = false) {
-    uint8_t rows[16]; bp_glyph_rows(ch, rows);
+    uint8_t rows[16]; glyphRows(ch, rows);
     for (int r = 0; r < 16; r++) {
         uint8_t b = rows[r]; if (!b && !(under && r == 15)) continue;
         int sh = ital ? (r < 5 ? 2 : r < 11 ? 1 : 0) : 0;
@@ -96,10 +125,10 @@ void glyph(int x, int y, uint8_t ch, uint32_t fg, bool bold = false, bool ital =
     }
 }
 void text(int x, int y, const std::string& s, uint32_t fg) {
-    for (size_t i = 0; i < s.size(); i++) glyph(x + (int)i * CW, y, mapCh((unsigned char)s[i]), fg);
+    for (size_t i = 0; i < s.size(); i++) glyph(x + (int)i * CW, y, (unsigned char)s[i], fg);
 }
 void textClip(int x, int y, const std::string& s, uint32_t fg, int maxw) {
-    for (size_t i = 0; i < s.size() && (int)(i + 1) * CW <= maxw; i++) glyph(x + (int)i * CW, y, mapCh((unsigned char)s[i]), fg);
+    for (size_t i = 0; i < s.size() && (int)(i + 1) * CW <= maxw; i++) glyph(x + (int)i * CW, y, (unsigned char)s[i], fg);
 }
 
 // ---- editor cell geometry (per document font size; dialogs keep the fixed CW x CH UI font)
@@ -141,7 +170,7 @@ bool isMisspelled(const std::string& w) {
 // scaled editor glyph (8x16 Topaz bitmap -> EW x EH, nearest neighbour)
 void eglyph(int x, int y, uint8_t ch, uint32_t fg, bool bold, bool ital, bool under) {
     if (EW == 8 && EH == 16) { glyph(x, y, ch, fg, bold, ital, under); return; }
-    uint8_t rows[16]; bp_glyph_rows(ch, rows);
+    uint8_t rows[16]; glyphRows(ch, rows);
     for (int dy = 0; dy < EH; dy++) {
         uint8_t b = rows[dy * 16 / EH]; bool ul = under && dy == EH - 1;
         if (!b && !ul) continue;
@@ -235,7 +264,7 @@ void drawPane(DocView& v, int top, int left, Geom g, bool active) {
                 if (o < le && c != '\t') {
                     uint32_t fg = base; bool isBad = !bad.empty() && bad[(size_t)(o - ls)];
                     if (isBad) fg = COL_BADTXT; else if (code && (size_t)(o - ls) < kinds.size()) fg = KIND_COL[kinds[(size_t)(o - ls)] % T_KINDS];
-                    eglyph(PADX + (col - left) * EW, y, mapCh(c), fg, sb || v.fontBold, si, su);
+                    eglyph(PADX + (col - left) * EW, y, c, fg, sb || v.fontBold, si, su);
                 }
             }
             col += w;
@@ -694,7 +723,7 @@ void drawPreview() {
                 int x0 = (int)xs; xs += adv;
                 int cwI = std::max(1, (int)adv), chI = std::max(2, (int)chh);
                 if (c == ' ') { if (fr.u) for (int dx = 0; dx < cwI; dx++) px(x0 + dx, y0 + chI - 1, 0xFF101010); continue; }
-                uint8_t rows[16]; bp_glyph_rows(mapCh(c), rows);
+                uint8_t rows[16]; glyphRows(c, rows);
                 for (int dy = 0; dy < chI; dy++) for (int dx = 0; dx < cwI; dx++) {
                     int sr = dy * 16 / chI, sc8 = dx * 8 / cwI;
                     bool on = rows[sr] & (0x80 >> sc8);
