@@ -44,7 +44,7 @@ def set_vdi_uuid(vdi_path, create_uuid, modify_uuid=None):
         f.seek(0)
         f.write(hdr)
 
-def vbox_machine_xml_inner(name, vm_uuid, disk_uuid, ram_mb, cpus, indent="      "):
+def vbox_machine_xml_inner(name, vm_uuid, disk_uuid, ram_mb, cpus, indent="      ", include_storage=True):
     i = indent
     return (
         f'{i}<CPU count="{cpus}">\n'
@@ -70,19 +70,22 @@ def vbox_machine_xml_inner(name, vm_uuid, disk_uuid, ram_mb, cpus, indent="     
         f'{i}    <NAT/>\n'
         f'{i}  </Adapter>\n'
         f'{i}</Network>\n'
-        f'{i}<AudioAdapter controller="HDA" useDefault="true" driver="Default" enabled="true" enabledIn="false" enabledOut="true"/>\n'
+        f'{i}<AudioAdapter controller="HDA" useDefault="true" enabled="true" enabledIn="false" enabledOut="true"/>\n'
         f'{i}<RTC localOrUTC="UTC"/>\n'
-        f'{i}<StorageControllers>\n'
-        f'{i}  <StorageController name="SATA" type="AHCI" PortCount="2" useHostIOCache="true" Bootable="true">\n'
-        f'{i}    <AttachedDevice type="HardDisk" hotpluggable="false" port="0" device="0">\n'
-        f'{i}      <Image uuid="{{{disk_uuid}}}"/>\n'
-        f'{i}    </AttachedDevice>\n'
-        f'{i}  </StorageController>\n'
-        f'{i}</StorageControllers>\n'
+        (
+            f'{i}<StorageControllers>\n'
+            f'{i}  <StorageController name="SATA" type="AHCI" PortCount="2" useHostIOCache="true" Bootable="true">\n'
+            f'{i}    <AttachedDevice type="HardDisk" hotpluggable="false" port="0" device="0">\n'
+            f'{i}      <Image uuid="{{{disk_uuid}}}"/>\n'
+            f'{i}    </AttachedDevice>\n'
+            f'{i}  </StorageController>\n'
+            f'{i}</StorageControllers>\n'
+            if include_storage else ''
+        )
     )
 
 def build_ovf(name, vm_uuid, ova_disk_uuid, raw_bytes, vmdk_name, vmdk_bytes, ram_mb, cpus):
-    hw_inner = vbox_machine_xml_inner(name, vm_uuid, ova_disk_uuid, ram_mb, cpus, indent="        ")
+    hw_inner = vbox_machine_xml_inner(name, vm_uuid, ova_disk_uuid, ram_mb, cpus, indent="        ", include_storage=False)
     return (
         '<?xml version="1.0"?>\n'
         '<Envelope ovf:version="1.0"\n'
