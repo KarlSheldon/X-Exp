@@ -161,6 +161,8 @@ static char g_modal_title[64] = "";
 static int   g_win = -1;
 static pid_t g_run_pid = -1;
 static int   g_run_fd = -1;
+static char  g_out_file[96];
+static long  g_run_start = 0;
 static size_t g_run_pos = 0;
 static int   g_run_tab = 0;
 static char  g_run_label[32] = "Run";
@@ -704,8 +706,11 @@ static void start_python_async(const char *mode_flag) {
     fclose(fp);
 
     int pfd[2];
-    if (pipe(pfd) != 0) {
-        snprintf(g_output, sizeof(g_output), "pipe() failed: %s\n", strerror(errno));
+    snprintf(g_out_file, sizeof(g_out_file), "/tmp/pyide_out_%d.txt", (int)getpid());
+    pfd[1] = open(g_out_file, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    pfd[0] = open(g_out_file, O_RDONLY);
+    if (pfd[0] < 0 || pfd[1] < 0) {
+        snprintf(g_output, sizeof(g_output), "output file failed: %s\n", strerror(errno));
         g_out_is_err = 1;
         set_status("Failed to create output pipe.");
         return;
@@ -721,6 +726,7 @@ static void start_python_async(const char *mode_flag) {
         snprintf(cmd, sizeof(cmd), "%s -B -S -m cProfile -s cumtime '%s' | head -n 40", py, g_run_tmp);
     }
 
+    g_run_start = 0;
     pid_t pid = fork();
     if (pid < 0) {
         close(pfd[0]); close(pfd[1]);
@@ -747,9 +753,8 @@ static void start_python_async(const char *mode_flag) {
         _exit(127);
     }
     close(pfd[1]);
-    int fl = fcntl(pfd[0], F_GETFL, 0);
-    if (fl >= 0) (void)fcntl(pfd[0], F_SETFL, fl | O_NONBLOCK);
 
+    g_run_start = 0;
     g_run_pid = pid;
     g_run_fd = pfd[0];
     g_run_pos = 0;
@@ -767,6 +772,19 @@ static void start_python_async(const char *mode_flag) {
 
 static int poll_running_proc(void) {
     int changed = 0;
+    if (g_run_pid > 0) {
+        static long last_s = 0;
+        struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+        if (g_run_start == 0) g_run_start = ts.tv_sec;
+        if (ts.tv_sec - last_s >= 5) {
+            last_s = ts.tv_sec;
+            char dm[160];
+            snprintf(dm, sizeof(dm), "%s running... %lds elapsed (Python start-up is slow under emulation; output streams in as produced) - click Stop to cancel",
+                     g_run_label, (long)(ts.tv_sec - g_run_start));
+            set_status(dm);
+            changed = 1;
+        }
+    }
     if (g_run_fd >= 0) {
         char buf[1024];
         for (int tries = 0; tries < 8; tries++) {
@@ -781,9 +799,6 @@ static int poll_running_proc(void) {
                     changed = 1;
                 }
             } else if (n == 0) {
-                close(g_run_fd);
-                g_run_fd = -1;
-                changed = 1;
                 break;
             } else {
                 if (errno == EAGAIN || errno == EWOULDBLOCK) break;
@@ -800,7 +815,7 @@ static int poll_running_proc(void) {
         if (w == g_run_pid || (w < 0 && errno == ECHILD)) {
             if (g_run_fd >= 0) {
                 char buf[512];
-                for (int tries = 0; tries < 8; tries++) {
+                for (;;) {
                     ssize_t n = read(g_run_fd, buf, sizeof(buf) - 1);
                     if (n <= 0) break;
                     size_t room = sizeof(g_output) - 1 - g_run_pos;

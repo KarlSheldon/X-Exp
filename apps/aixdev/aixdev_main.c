@@ -361,6 +361,17 @@ static int poll_async_build(int rx_h) {
             break;
         }
     }
+    {
+        static long last_tick = -1;
+        long el = (long)((ide_now_ms() - g_bld.start_ms) / 1000);
+        if (el / 5 != last_tick) {
+            last_tick = el / 5;
+            snprintf(g_status, sizeof(g_status),
+                     "%s %s - running %lds (slow under emulation, please wait)",
+                     g_bld.title, g_bld.target, el);
+            changed = 1;
+        }
+    }
     int wstatus = 0;
     pid_t wr = (g_bld.pid > 0) ? waitpid(g_bld.pid, &wstatus, WNOHANG) : 0;
     if (wr == g_bld.pid) {
