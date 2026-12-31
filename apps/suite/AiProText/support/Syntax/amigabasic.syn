@@ -1,0 +1,30 @@
+# AiProText syntax definition: AmigaBASIC
+id amigabasic
+name Amiga BASIC
+ext bas
+case insensitive
+comment '
+comment_word REM
+string "
+number basic
+ident_suffix $%&!#
+label lineno
+label colon
+operators +-*/\^=<>,;()
+keywords abs all and append as base beep break call chain chdir circle clear close cls
+keywords collision color common cont data declare def defdbl defint deflng defsng defstr
+keywords dim do else elseif end eqv erase error exit field files for function get gosub
+keywords goto if imp input kill let library line list load locate loop lset menu merge
+keywords mod mouse name new next not object off on open option or out paint palette
+keywords pattern pcopy point poke pokel pokew preset print pset put randomize read
+keywords restore resume return rmdir rset run save say screen scroll shared sleep sound
+keywords static step stop sub swap system tab then to tron troff until using wave wend
+keywords while width window write xor area areafill pos lpos lprint stick strig
+types integer long single double string short
+functions asc atn cdbl cint clng csng csrlin cos cvd cvi cvl cvs eof erl err exp fix fre
+functions hex$ inkey$ input$ instr int lbound left$ len loc lof log mid$ mkd$ mki$ mkl$
+functions mks$ oct$ peek peekl peekw right$ rnd sadd sgn sin space$ spc sqr str$ string$
+functions tan time$ timer date$ translate$ ubound ucase$ val varptr
+indent_first for while sub do
+indent_last then else
+dedent next wend end else elseif loop

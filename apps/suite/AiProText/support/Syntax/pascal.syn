@@ -1,0 +1,23 @@
+# AiProText syntax definition: Pascal
+id pascal
+name Pascal
+ext pas pp
+case insensitive
+comment //
+block { }
+block (* *)
+string '
+number pascal
+operators +-*/=<>:.,;()[]^@
+keywords and array as asm begin case class const constructor destructor div do downto
+keywords else end except exports file finally for function goto if implementation in
+keywords inherited inline interface label library mod nil not object of on or packed
+keywords procedure program property raise record repeat set shl shr then threadvar to
+keywords try type unit until uses var while with xor true false
+types integer real boolean char string byte word longint shortint cardinal longword
+types double single extended text pointer smallint int64 comp currency
+functions write writeln read readln abs sqr sqrt sin cos arctan ln exp ord chr succ pred
+functions odd round trunc inc dec new dispose length copy pos concat upcase assign reset
+functions rewrite close eof eoln halt exit val str delete insert fillchar move
+indent_last begin repeat then do else of try except finally record
+dedent end until else except finally

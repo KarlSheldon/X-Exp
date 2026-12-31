@@ -1,0 +1,21 @@
+# AiProText syntax definition: AmigaDOS shell script
+id amigashell
+name AmigaDOS Script
+ext script cmd
+file startup-sequence user-startup shell-startup s-startup
+case insensitive
+comment ;
+string "
+escape *
+number simple
+variable $
+label_after lab skip
+operators <>|
+keywords if else endif skip endskip lab quit not warn error fail val eq gt ge exists
+keywords endcli
+functions echo ask which failat run alias assign copy delete dir list path set setenv
+functions getenv unset unsetenv cd makedir rename type more join protect resident stack
+functions wait newcli execute fault version avail info date mount search sort status
+functions prompt ed addbuffers binddrivers loadwb setpatch
+indent_first if else skip
+dedent endif else endskip

@@ -2267,7 +2267,37 @@ if(BUILD_USB_IMAGE AND BUILD_UEFI_TARGET AND BUILD_M68K_OS AND BUILD_HOST_TESTS)
         )
         add_custom_target(amigimp_m68k ALL DEPENDS ${AMIGIMP_BIN})
 
-        set(SUITE_APP_BINS ${AIWRITER_BIN} ${AMIGABASIC_BIN} ${AISHEET_BIN} ${AIPAGE_BIN} ${ABASIC_BIN} ${AMIGIMP_BIN})
+        # AiProText: ProText-style C++ editor (toolbar + ribbon + window menus + ARexx + print layout)
+        set(SUITE_PT_DIR ${SUITE_ROOT}/AiProText)
+        set(SUITE_PT_SRC
+            ${SUITE_PT_DIR}/src/main.cpp ${SUITE_PT_DIR}/src/ptdoc.cpp ${SUITE_PT_DIR}/src/ptconv.cpp
+            ${SUITE_PT_DIR}/src/ptprint.cpp ${SUITE_PT_DIR}/src/ptspell.cpp
+            ${SUITE_PT_DIR}/src/ptsyntax.cpp ${SUITE_PT_DIR}/src/ptfont.cpp)
+        set(AIPROTEXT_BIN ${CMAKE_BINARY_DIR}/suite_AiProText)
+        add_custom_command(
+            OUTPUT ${AIPROTEXT_BIN}
+            COMMAND ${M68K_CXX} -m68060 -Os -g0 -std=c++17 -Wall -Wno-misleading-indentation -ffunction-sections -fdata-sections
+                    -U_TIME_BITS -U_FILE_OFFSET_BITS -U_FORTIFY_SOURCE
+                    -D__AMIGAOS68K_POSIX__
+                    --sysroot=${AW_SYSROOT}
+                    -B${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/usr/lib -L${AW_SYSROOT}/lib
+                    -Wl,-rpath-link,${AW_SYSROOT}/lib -Wl,-rpath-link,${AW_SYSROOT}/usr/lib
+                    -Wl,--gc-sections
+                    -isystem ${AW_SYSROOT}/usr/include/c++/13
+                    -isystem ${AW_SYSROOT}/usr/include/c++/13/m68k-linux-gnu
+                    -isystem ${AW_SYSROOT}/usr/include
+                    -I${CMAKE_SOURCE_DIR}/ndk/include_ext
+                    -I${CMAKE_SOURCE_DIR}/pascal/ide
+                    -I${SUITE_PT_DIR}/src
+                    ${SUITE_PT_SRC} ${NDK_LIBAMIGA_ELF}
+                    -o ${AIPROTEXT_BIN}.unstripped
+            COMMAND ${M68K_STRIP} --strip-unneeded -o ${AIPROTEXT_BIN} ${AIPROTEXT_BIN}.unstripped
+            COMMAND ${CMAKE_COMMAND} -E remove -f ${AIPROTEXT_BIN}.unstripped
+            DEPENDS ${SUITE_PT_SRC} ${SUITE_PT_DIR}/src/ptui.hpp ${SUITE_PT_DIR}/src/ptdoc.hpp ${SUITE_PT_DIR}/src/ptprint.hpp ${SUITE_PT_DIR}/src/ptconv.hpp ${SUITE_PT_DIR}/src/ptspell.hpp ${SUITE_PT_DIR}/src/ptsyntax.hpp ${SUITE_PT_DIR}/src/ptfont.hpp ${NDK_LIBAMIGA_ELF}
+        )
+        add_custom_target(aiprotext_m68k ALL DEPENDS ${AIPROTEXT_BIN})
+
+        set(SUITE_APP_BINS ${AIWRITER_BIN} ${AMIGABASIC_BIN} ${AISHEET_BIN} ${AIPAGE_BIN} ${ABASIC_BIN} ${AMIGIMP_BIN} ${AIPROTEXT_BIN})
         add_custom_target(suite_apps_m68k ALL DEPENDS ${SUITE_APP_BINS})
         add_custom_target(suite_check_updates
             COMMAND ${PYTHON3_EXE} ${CMAKE_SOURCE_DIR}/scripts/sync_karlsheldon_apps.py --check

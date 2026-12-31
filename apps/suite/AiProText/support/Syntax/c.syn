@@ -1,0 +1,22 @@
+# AiProText syntax definition: C
+id c
+name C
+ext c h
+case sensitive
+comment //
+block /* */
+string " '
+escape \
+number c
+preproc #
+label colon
+operators +-*/%=<>!&|^~?:.,;()[]{}
+keywords auto break case const continue default do else enum extern for goto if inline
+keywords register restrict return sizeof static struct switch typedef union volatile while
+keywords NULL true false
+types void char short int long float double signed unsigned bool size_t ssize_t FILE
+types int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t intptr_t uintptr_t
+types BYTE WORD LONG UBYTE UWORD ULONG APTR STRPTR BOOL
+indent_chars {
+indent_colon case default
+dedent }

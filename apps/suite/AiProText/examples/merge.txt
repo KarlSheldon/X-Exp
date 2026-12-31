@@ -1,0 +1,7 @@
+>DF names.dat
+>RU
+Dear &FIRST&,
+
+Your account &ACCT& is due.
+>PA
+>RU

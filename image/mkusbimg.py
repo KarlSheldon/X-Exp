@@ -765,6 +765,8 @@ def main():
         _suite_specs = [
             ("Apps", "AiWriter", "AiWriter", "suite_AiWriter", (55, 115, 195),
              ["aiwriter", "AiWriter", "aiwiter"]),
+            ("Apps", "AiProText", "AiProText", "suite_AiProText", (60, 150, 215),
+             ["aiprotext", "AiProText"]),
             ("Development", "AmigaBasic", "AmigaBasic", "suite_AmigaBasic", (60, 155, 115),
              ["amigabasic", "AmigaBasic"]),
             ("Apps", "AiSheet", "AiSheet", "suite_AiSheet", (50, 145, 85),

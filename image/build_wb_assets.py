@@ -3426,6 +3426,7 @@ def main():
         ("Demos", (215,65,65)),
         ("Apps", (55,130,210)),
         ("Apps/AiWriter", (55,115,195)),
+        ("Apps/AiProText", (60,150,215)),
         ("Apps/AiSheet", (50,145,85)),
         ("Apps/AiPage", (155,85,175)),
         ("Apps/AmiGimp", (205,120,55)),

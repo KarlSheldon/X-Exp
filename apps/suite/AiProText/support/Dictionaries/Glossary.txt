@@ -1,0 +1,3 @@
+sig Yours sincerely,\n\nKarl Sheldon
+addr AmI x64 Project, Amiga 68060 Workbench
+lorem Lorem ipsum dolor sit amet, consectetur adipiscing elit.

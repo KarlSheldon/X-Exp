@@ -1,0 +1,27 @@
+# AiProText syntax definition: ARexx
+id arexx
+name ARexx
+ext rexx rx
+case insensitive
+block /* */
+string ' "
+number simple
+label colon
+operators +-*/%=<>|&\,()
+keywords address arg break by call do drop else end exit expose for forever if interpret
+keywords iterate leave nop numeric options otherwise parse procedure pull push queue
+keywords return say select signal then to until upper var value when while with off on
+keywords error halt syntax novalue failure external digits form fuzz scientific
+keywords engineering version source over
+functions abbrev abs address arg b2c bitand bitchg bitclr bitcomp bitor bitset bittst
+functions bitxor c2b c2d c2x center close closeport compare compress copies d2c d2x
+functions datatype date delstr delword errortext eof exists export find forms format
+functions freespace getarg getclip getpkt getspace hash import index insert lastpos left
+functions length max min offset open openport overlay pos pragma random randu readch
+functions readln reply reverse right seek setclip show sign sourceline space storage
+functions strip substr subword symbol time trace translate trim trunc typepkt verify
+functions waitpkt word wordindex wordlength wordpos words write writech writeln xrange
+functions x2b x2c x2d
+indent_first do select otherwise
+indent_last do then else select otherwise
+dedent end else

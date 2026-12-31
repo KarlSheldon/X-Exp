@@ -1,0 +1,15 @@
+>TM 1"
+>BM 1"
+>SM 1"
+>HE AiProText sample letter                                Page %
+>FO Printed with AiProText on AmI x64
+>RJ ON
+Dear Sir or Madam,
+
+This is a sample letter. Lines beginning with a greater-than sign are stored commands and are never printed. They control margins, headers, footers, columns and more. Use F5 for print preview, Print > Page setup for the dialog, and Print > Export PDF to write a file.
+
+>CE
+A centred line
+Yours faithfully,
+
+The Author

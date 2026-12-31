@@ -1,0 +1,28 @@
+# AiProText syntax definition: C++
+id cpp
+name C++
+ext cpp cc cxx c++ hpp hh hxx
+case sensitive
+comment //
+block /* */
+string " '
+escape \
+number c
+preproc #
+label colon
+operators +-*/%=<>!&|^~?:.,;()[]{}
+keywords alignas alignof and and_eq asm auto break case catch class compl concept const
+keywords consteval constexpr constinit const_cast continue co_await co_return co_yield
+keywords decltype default delete do dynamic_cast else enum explicit export extern false
+keywords final for friend goto if inline mutable namespace new noexcept not not_eq nullptr
+keywords operator or or_eq override private protected public register reinterpret_cast
+keywords requires return sizeof static static_assert static_cast struct switch template
+keywords this thread_local throw true try typedef typeid typename union using virtual
+keywords volatile while xor xor_eq NULL
+types void bool char char8_t char16_t char32_t wchar_t short int long float double signed
+types unsigned size_t ssize_t string vector map set array unique_ptr shared_ptr
+types int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t intptr_t uintptr_t
+types BYTE WORD LONG UBYTE UWORD ULONG APTR STRPTR BOOL
+indent_chars {
+indent_colon case default public private protected
+dedent }

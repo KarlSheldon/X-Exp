@@ -203,3 +203,7 @@ All incorporated, adapted, and build-time upstream software, libraries, fonts, a
 - **Bundled Test Runner:** The Windows QEMU ZIP bundles upstream **QEMU** (`qemu-system-x86_64`) under GPL-2.0 (see `qemu/COPYING`).
 
 *All trademarks (`Amiga`, `Kickstart`, `Workbench`, `AmigaDOS`, `ARexx`, `Microsoft`, `Windows`, `Apple`, `Mac`, `Raspberry Pi`, `Google`) belong to their respective owners.*
+
+## AiProText
+
+Included in `SYS:Apps`: a ProText-style editor (split screen, tab ruler, ribbon + toolbar, inline spell check, syntax highlighting, ARexx, .txt/.asc/.rtf/.doc, print layout). See `apps/suite/AiProText/docs/AiProText.md`. Inspired by Arnor ProText; no code copied.
