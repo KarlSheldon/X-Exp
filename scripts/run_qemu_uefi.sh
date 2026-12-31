@@ -79,7 +79,7 @@ def launch_qemu(usb_path, nvme_path, vars_path, with_mon=True):
         cmd += ["-drive", f"id=nvme0,if=none,format=raw,file={nvme_path}",
                 "-device", "nvme,serial=AMIGAOSNVME,drive=nvme0"]
     cmd += [
-        "-audiodev", "none,id=snd0", "-device", "ich9-intel-hda", "-device", "hda-duplex,audiodev=snd0",
+        "-audiodev", os.environ.get("AMIX_AUDIODEV", "none,id=snd0"), "-device", "ich9-intel-hda", "-device", "hda-duplex,audiodev=snd0",
         "-serial", "stdio", "-display", "none", "-no-reboot",
     ]
     if with_mon:

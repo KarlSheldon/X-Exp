@@ -157,6 +157,10 @@ qemu-system-x86_64 -machine q35 -m 2048M -smp 4 \
   -serial stdio
 ```
 
+> **Sound:** `-audiodev none` is a muted backend. For audible AHI / MultiView / Prefs test sounds replace it with a real host backend:
+> Linux `-audiodev pipewire,id=snd0` (or `pa,id=snd0` / `alsa,id=snd0`), macOS `-audiodev coreaudio,id=snd0`, Windows `-audiodev dsound,id=snd0` (or `sdl,id=snd0`).
+> The guest always exposes an Intel HDA codec (`ich9-intel-hda` + `hda-duplex,audiodev=snd0`). Use `-audiodev wav,id=snd0,path=out.wav` to capture the output to a file.
+
 ---
 
 ## Windows Testing & Building
