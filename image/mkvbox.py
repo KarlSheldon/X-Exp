@@ -71,7 +71,7 @@ def vbox_machine_xml_inner(name, vm_uuid, disk_uuid, ram_mb, cpus, indent="     
         f'{i}  </Adapter>\n'
         f'{i}</Network>\n'
         f'{i}<AudioAdapter controller="HDA" useDefault="true" enabled="true" enabledIn="false" enabledOut="true"/>\n'
-        f'{i}<RTC localOrUTC="UTC"/>\n'
+        f'{i}<RTC localOrUTC="UTC"/>\n' +
         (
             f'{i}<StorageControllers>\n'
             f'{i}  <StorageController name="SATA" type="AHCI" PortCount="2" useHostIOCache="true" Bootable="true">\n'
