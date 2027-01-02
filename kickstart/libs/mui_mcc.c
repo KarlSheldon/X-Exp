@@ -2690,6 +2690,10 @@ static IPTR listtree_dispatch(struct IClass *cl, APTR obj, Msg msg) {
 /* ========================================================================= */
 /* Registration                                                               */
 /* ========================================================================= */
+static IPTR mcc_super_dispatch(struct IClass *cl, APTR obj, Msg msg) {
+    return boopsi_do_super(cl, obj, msg);
+}
+
 void mui_register_mcc_classes(void) {
     mw_make(MUIC_BetterString, MUIC_String, sizeof(bs_data_t), bs_dispatch);
     mw_make(MUIC_Textinput, MUIC_BetterString, 0, textinput_dispatch);
@@ -2709,4 +2713,18 @@ void mui_register_mcc_classes(void) {
     g_cl_tb = mw_make(MUIC_TheBar, MUIC_Group, sizeof(tb_data_t), tb_dispatch);
     mw_make(MUIC_TheBarVirt, MUIC_TheBar, 0, tbvirt_dispatch);
     mw_make(MUIC_Aboutbox, MUIC_Window, sizeof(ab_data_t), ab_dispatch);
+    /* Additional widely-used MUI .mcc classes (fixes HomeBank, AmiFTP, IRC, mailers, etc.) */
+    mw_make("HotkeyString.mcc", MUIC_BetterString, sizeof(bs_data_t), bs_dispatch);
+    mw_make("Crawling.mcc", MUIC_Text, 0, mcc_super_dispatch);
+    mw_make("InfoText.mcc", MUIC_Text, 0, mcc_super_dispatch);
+    mw_make("Popplaceholder.mcc", MUIC_Group, 0, mcc_super_dispatch);
+    mw_make("SpeedBar.mcc", MUIC_TheBar, 0, tbvirt_dispatch);
+    mw_make("Toolbar.mcc", MUIC_TheBar, 0, tbvirt_dispatch);
+    mw_make("HTMLview.mcc", MUIC_TextEditor, 0, textinputscroll_dispatch);
+    mw_make("BWin.mcc", MUIC_Window, 0, mcc_super_dispatch);
+    mw_make("TransferAnim.mcc", MUIC_Busy, 0, mcc_super_dispatch);
+    mw_make("DateString.mcc", MUIC_BetterString, sizeof(bs_data_t), bs_dispatch);
+    mw_make("MonthNavigator.mcc", MUIC_Group, 0, mcc_super_dispatch);
+    mw_make("Listtree.mcc", MUIC_List, sizeof(lt_data_t), listtree_dispatch);
+    mw_make("Balance.mcc", MUIC_Balance, 0, nbalance_dispatch);
 }

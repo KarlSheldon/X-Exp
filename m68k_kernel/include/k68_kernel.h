@@ -215,6 +215,7 @@ void kcon_putc_direct(char c);
 /* Exec Core Lists, Ports, Messages, Libraries, Devices */
 void exec_init(void);
 void exec_new_list(struct List *l, UBYTE type);
+void exec_new_minlist(struct MinList *ml);
 void exec_add_tail(struct List *l, struct Node *n);
 void exec_add_head(struct List *l, struct Node *n);
 void exec_remove(struct Node *n);
@@ -675,6 +676,8 @@ struct Process *exec_root_process(void);
 void            exec_expunge_unused_libs(void);
 void            exec_forbid(void);
 void            exec_permit(void);
+void            exec_disable(void);
+void            exec_enable(void);
 int             exec_yield(void);
 int             exec_yield_any(void);
 void            exec_coop_yield_if_due(uint32_t quantum_ms);

@@ -1,5 +1,6 @@
 #include "wb_port.h"
 #include "datatypes/datatypes.h"
+#include "intuition/intuition.h"
 #include "libraries/iffparse.h"
 #include "libraries/printer_pdf.h"
 #include "devices/midi_api.h"
@@ -4030,12 +4031,26 @@ ULONG SetDTAttrsA(APTR obj, APTR win, APTR req, const struct TagItem *attrs) {
 }
 
 LONG AddDTObject(APTR win, APTR req, APTR obj, LONG pos) {
-    (void)win; (void)req; (void)obj;
-    return (pos < 0) ? 0L : pos;
+    (void)req;
+    if (!win || !obj) return -1L;
+    struct Window *w = (struct Window *)win;
+    struct Gadget *g = (struct Gadget *)obj;
+    LONG idx = 0;
+    struct Gadget **pp = &w->FirstGadget;
+    while (*pp && (pos < 0 || idx < pos)) { pp = &(*pp)->NextGadget; idx++; }
+    g->NextGadget = *pp;
+    *pp = g;
+    return idx;
 }
 
 void RefreshDTObjectA(APTR obj, APTR win, APTR req, const struct TagItem *attrs) {
-    (void)obj; (void)win; (void)req; (void)attrs;
+    (void)req; (void)attrs;
+    if (!obj || !win) return;
+    ULONG msg[4] = { 0x00000201U /* GM_RENDER */, 0U, (ULONG)(uintptr_t)((struct Window *)win)->RPort, 0U };
+    (void)DoMethodA(obj, msg);
+#ifdef PFS3_FREESTANDING
+    intuition_redraw_window((struct Window *)win);
+#endif
 }
 
 ULONG DoDTMethodA(APTR obj, APTR win, APTR req, APTR msg) {
@@ -4044,6 +4059,18 @@ ULONG DoDTMethodA(APTR obj, APTR win, APTR req, APTR msg) {
 }
 
 LONG RemoveDTObject(APTR win, APTR obj) {
-    (void)win; (void)obj;
-    return 0;
+    if (!win || !obj) return -1L;
+    struct Window *w = (struct Window *)win;
+    struct Gadget **pp = &w->FirstGadget;
+    LONG idx = 0;
+    while (*pp) {
+        if (*pp == (struct Gadget *)obj) {
+            *pp = (*pp)->NextGadget;
+            ((struct Gadget *)obj)->NextGadget = NULL;
+            return idx;
+        }
+        pp = &(*pp)->NextGadget;
+        idx++;
+    }
+    return -1L;
 }

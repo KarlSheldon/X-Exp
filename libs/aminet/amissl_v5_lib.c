@@ -139,6 +139,90 @@ void amissl_dos_datestamp(unsigned long ds[3]) {
     am_dos_DateStamp(dos, ds);
 }
 
+int amissl_dos_delete(const char *path) {
+    struct Library *dos = as_dos();
+    if (!dos || !path) return -1;
+    return am_dos_DeleteFile(dos, path) ? 0 : -1;
+}
+
+int amissl_dos_rename(const char *oldp, const char *newp) {
+    struct Library *dos = as_dos();
+    if (!dos || !oldp || !newp) return -1;
+    return am_dos_Rename(dos, oldp, newp) ? 0 : -1;
+}
+
+int amissl_dos_stat(const char *path, unsigned long *sz_out, int *is_dir_out) {
+    struct Library *dos = as_dos();
+    if (!dos || !path) return -1;
+    BPTR lk = am_dos_Lock(dos, path, -2 /* ACCESS_READ */);
+    if (!lk) return -1;
+    UBYTE fib[260]; memset(fib, 0, sizeof(fib));
+    LONG ok = am_dos_Examine(dos, lk, fib);
+    am_dos_UnLock(dos, lk);
+    if (!ok) return -1;
+    if (sz_out) *sz_out = (unsigned long)am_rd32be(fib + 124);
+    if (is_dir_out) *is_dir_out = (am_rd32be(fib + 4) > 0) ? 1 : 0;
+    return 0;
+}
+
+long amissl_dos_puts(const char *s, long len) {
+    struct Library *dos = as_dos();
+    if (!dos || !s || len <= 0) return 0;
+    am_regs_t r; memset(&r, 0, sizeof(r));
+    BPTR out = (BPTR)__amiga_lvo_call(dos, -60 /* Output */, &r);
+    if (!out) return 0;
+    return (long)am_dos_Write(dos, out, s, (LONG)len);
+}
+
+extern int amissl_is_heap_ptr(const void *p);
+
+typedef struct {
+    BPTR  lock;
+    UBYTE fib[260];
+    int   examined;
+    char  ent[128]; /* dirent-compatible stub: d_name at offset 19 on Linux m68k, keep simple name buffer */
+} amissl_dir_t;
+
+void *amissl_dos_opendir(const char *name) {
+    struct Library *dos = as_dos();
+    if (!dos || !name) return NULL;
+    BPTR lk = am_dos_Lock(dos, name, -2 /* ACCESS_READ */);
+    if (!lk) return NULL;
+    amissl_dir_t *d = (amissl_dir_t *)calloc(1, sizeof(amissl_dir_t));
+    if (!d) { am_dos_UnLock(dos, lk); return NULL; }
+    d->lock = lk;
+    if (!am_dos_Examine(dos, lk, d->fib) || am_rd32be(d->fib + 4) <= 0) {
+        am_dos_UnLock(dos, lk);
+        free(d);
+        return NULL;
+    }
+    return d;
+}
+
+void *amissl_dos_readdir(void *dir) {
+    struct Library *dos = as_dos();
+    amissl_dir_t *d = (amissl_dir_t *)dir;
+    if (!dos || !d || !d->lock) return NULL;
+    am_regs_t r; memset(&r, 0, sizeof(r));
+    r.d[1] = d->lock;
+    r.d[2] = (ULONG)(uintptr_t)d->fib;
+    if (!__amiga_lvo_call(dos, -108 /* ExNext */, &r)) return NULL;
+    memset(d->ent, 0, sizeof(d->ent));
+    /* Copy filename (fib_FileName at offset 8) into dirent d_name (offset 11 for m68k/generic callers) */
+    const char *fn = (const char *)(d->fib + 8);
+    strncpy(d->ent + 11, fn, 108);
+    return d->ent;
+}
+
+int amissl_dos_closedir(void *dir) {
+    struct Library *dos = as_dos();
+    amissl_dir_t *d = (amissl_dir_t *)dir;
+    if (!d) return -1;
+    if (dos && d->lock) am_dos_UnLock(dos, d->lock);
+    free(d);
+    return 0;
+}
+
 static struct Library *as_sock(void) {
     if (!g_as) return NULL;
     if (!g_as->sockbase) g_as->sockbase = am_OpenLibrary("bsdsocket.library", 4);
@@ -178,6 +262,10 @@ typedef struct {
     int               has_own_cert;
     int               has_own_key;
     void             *ex_data[4];
+    char              cipher_list[128];
+    char              ciphersuites[128];
+    char              alpn_buf[128];
+    ULONG             alpn_len;
 } as_ctx_t;
 
 typedef struct {
@@ -316,7 +404,14 @@ LONG c_amissl_InitAmiSSLA(struct TagItem *tags) {
     return 0;
 }
 
-void c_amissl_CleanupAmiSSLA(struct TagItem *tags) { (void)tags; }
+void c_amissl_CleanupAmiSSLA(struct TagItem *tags) {
+    (void)tags;
+    if (g_as && g_as->mbed_inited) {
+        mbedtls_ctr_drbg_free(&g_as->drbg);
+        mbedtls_entropy_free(&g_as->entropy);
+        g_as->mbed_inited = 0;
+    }
+}
 ULONG c_amissl_SSL_CIPHER_get_mac(APTR c) { (void)c; return (ULONG)(uintptr_t)"AEAD"; }
 ULONG c_amissl_SSL_CIPHER_get_encryption(APTR c) { (void)c; return (ULONG)(uintptr_t)"AES"; }
 ULONG c_amissl_SSL_CIPHER_get_authentication(APTR c) { (void)c; return (ULONG)(uintptr_t)"ECDHE"; }
@@ -428,9 +523,25 @@ LONG c_amissl_SSL_CTX_use_PrivateKey_file(as_ctx_t *ctx, const char *file, LONG 
     return 0;
 }
 
-LONG c_amissl_SSL_CTX_set_cipher_list(as_ctx_t *ctx, const char *str) { (void)ctx; (void)str; return 1; }
-LONG c_amissl_SSL_CTX_set_ciphersuites(as_ctx_t *ctx, const char *str) { (void)ctx; (void)str; return 1; }
-LONG c_amissl_SSL_CTX_set_alpn_protos(as_ctx_t *ctx, const unsigned char *p, ULONG l) { (void)ctx; (void)p; (void)l; return 0; }
+LONG c_amissl_SSL_CTX_set_cipher_list(as_ctx_t *ctx, const char *str) {
+    if (!ctx || !str) return 0;
+    strncpy(ctx->cipher_list, str, sizeof(ctx->cipher_list) - 1);
+    ctx->cipher_list[sizeof(ctx->cipher_list) - 1] = '\0';
+    return 1;
+}
+LONG c_amissl_SSL_CTX_set_ciphersuites(as_ctx_t *ctx, const char *str) {
+    if (!ctx || !str) return 0;
+    strncpy(ctx->ciphersuites, str, sizeof(ctx->ciphersuites) - 1);
+    ctx->ciphersuites[sizeof(ctx->ciphersuites) - 1] = '\0';
+    return 1;
+}
+LONG c_amissl_SSL_CTX_set_alpn_protos(as_ctx_t *ctx, const unsigned char *p, ULONG l) {
+    if (!ctx || !p || l == 0) return 1;
+    ULONG n = l < sizeof(ctx->alpn_buf) ? l : (ULONG)sizeof(ctx->alpn_buf);
+    memcpy(ctx->alpn_buf, p, n);
+    ctx->alpn_len = n;
+    return 0;
+}
 ULONG c_amissl_SSL_CTX_get_cert_store(as_ctx_t *ctx) { return ctx ? (ULONG)(uintptr_t)&ctx->store : 0; }
 LONG c_amissl_SSL_CTX_set_ex_data(as_ctx_t *ctx, LONG idx, APTR data) {
     if (!ctx || idx < 0 || idx >= 4) return 0;
@@ -590,9 +701,22 @@ ULONG c_amissl_SSL_get_version(as_ssl_t *s) {
     if (!s) return (ULONG)(uintptr_t)"unknown";
     return (ULONG)(uintptr_t)mbedtls_ssl_get_version(&s->ssl);
 }
+static mbedtls_x509_crt *as_x509_clone(const mbedtls_x509_crt *src) {
+    if (!src || !src->raw.p || src->raw.len == 0) return NULL;
+    mbedtls_x509_crt *copy = (mbedtls_x509_crt *)calloc(1, sizeof(mbedtls_x509_crt));
+    if (!copy) return NULL;
+    mbedtls_x509_crt_init(copy);
+    if (mbedtls_x509_crt_parse_der(copy, src->raw.p, src->raw.len) != 0) {
+        mbedtls_x509_crt_free(copy);
+        free(copy);
+        return NULL;
+    }
+    return copy;
+}
 ULONG c_amissl_SSL_get1_peer_certificate(as_ssl_t *s) {
     if (!s) return 0;
-    return (ULONG)(uintptr_t)mbedtls_ssl_get_peer_cert(&s->ssl);
+    const mbedtls_x509_crt *peer = mbedtls_ssl_get_peer_cert(&s->ssl);
+    return (ULONG)(uintptr_t)as_x509_clone(peer);
 }
 LONG c_amissl_SSL_get_verify_result(as_ssl_t *s) { return s ? s->verify_result : 1; }
 ULONG c_amissl_SSL_state_string_long(as_ssl_t *s) {
@@ -679,8 +803,12 @@ LONG c_amissl_BIO_ctrl(as_bio_t *b, LONG cmd, LONG larg, APTR parg) {
 }
 
 /* ---------------- X.509 ---------------- */
-void c_amissl_X509_free(APTR x) { (void)x; }
-ULONG c_amissl_X509_dup(APTR x) { return (ULONG)(uintptr_t)x; }
+void c_amissl_X509_free(APTR x) {
+    if (!x || !amissl_is_heap_ptr(x)) return;
+    mbedtls_x509_crt_free((mbedtls_x509_crt *)x);
+    free(x);
+}
+ULONG c_amissl_X509_dup(const mbedtls_x509_crt *x) { return (ULONG)(uintptr_t)as_x509_clone(x); }
 ULONG c_amissl_X509_get_subject_name(const mbedtls_x509_crt *x) { return x ? (ULONG)(uintptr_t)&x->subject : 0; }
 ULONG c_amissl_X509_get_issuer_name(const mbedtls_x509_crt *x)  { return x ? (ULONG)(uintptr_t)&x->issuer : 0; }
 ULONG c_amissl_X509_NAME_oneline(const mbedtls_x509_name *n, char *buf, LONG size) {
@@ -692,7 +820,8 @@ ULONG c_amissl_X509_verify_cert_error_string(LONG n) {
     return (ULONG)(uintptr_t)(n == 0 ? "ok" : "certificate verification failed");
 }
 LONG c_amissl_X509_STORE_add_cert(as_store_t *st, const mbedtls_x509_crt *x) {
-    (void)st; (void)x; return 1;
+    if (!st || !x || !x->raw.p || x->raw.len == 0) return 0;
+    return (mbedtls_x509_crt_parse_der(&st->certs, x->raw.p, x->raw.len) == 0) ? 1 : 0;
 }
 LONG c_amissl_X509_STORE_load_locations(as_store_t *st, const char *file, const char *path) {
     (void)path;
@@ -985,6 +1114,79 @@ ULONG c_amissl_BN_bn2hex(const mbedtls_mpi *m) {
 ULONG c_amissl_CRYPTO_malloc(ULONG num, const char *file, LONG line) { (void)file; (void)line; return (ULONG)(uintptr_t)malloc(num); }
 ULONG c_amissl_CRYPTO_zalloc(ULONG num, const char *file, LONG line) { (void)file; (void)line; return (ULONG)(uintptr_t)calloc(1, num); }
 void  c_amissl_CRYPTO_free(APTR p, const char *file, LONG line) { (void)file; (void)line; free(p); }
+
+/* ---------------- Additional OpenSSL 3 / AmiSSL v5 LVOs ---------------- */
+void c_amissl_record_unimpl(void) {
+    if (g_as) g_as->last_err = 0x00000124; /* ERR_R_UNSUPPORTED */
+}
+ULONG c_amissl_ERR_peek_last_error(void) { return g_as ? (ULONG)g_as->last_err : 0; }
+void  c_amissl_ERR_set_error_data(char *data, LONG flags) {
+    (void)flags;
+    if (data) { strncpy(g_err_buf, data, sizeof(g_err_buf) - 1); g_err_buf[sizeof(g_err_buf) - 1] = '\0'; }
+}
+LONG  c_amissl_EVP_MD_get_size(const as_md_desc_t *md) {
+    if (!md) return -1;
+    switch (md->type) {
+        case MBEDTLS_MD_MD5: return 16;
+        case MBEDTLS_MD_SHA1: return 20;
+        case MBEDTLS_MD_SHA224: return 28;
+        case MBEDTLS_MD_SHA256: return 32;
+        case MBEDTLS_MD_SHA384: return 48;
+        case MBEDTLS_MD_SHA512: return 64;
+        default: return 0;
+    }
+}
+LONG c_amissl_EVP_CIPHER_get_key_length(const as_cipher_desc_t *c) { return c ? (c->key_bits / 8) : 0; }
+LONG c_amissl_EVP_CIPHER_get_iv_length(const as_cipher_desc_t *c) { return c ? ((c->is_gcm || c->is_chacha) ? 12 : 16) : 0; }
+LONG c_amissl_EVP_CIPHER_get_block_size(const as_cipher_desc_t *c) { return c ? ((c->is_gcm || c->is_chacha) ? 1 : 16) : 0; }
+LONG c_amissl_SSL_CTX_set_default_verify_dir(as_ctx_t *ctx) { (void)ctx; return 1; }
+LONG c_amissl_SSL_CTX_set_default_verify_file(as_ctx_t *ctx) { (void)ctx; return 1; }
+LONG c_amissl_CRYPTO_realloc(APTR addr, ULONG num, const char *file, LONG line) {
+    extern void *realloc(void *p, unsigned long sz);
+    (void)file; (void)line;
+    return (LONG)(uintptr_t)realloc(addr, num);
+}
+void c_amissl_OPENSSL_cleanse(APTR ptr, ULONG len) {
+    volatile unsigned char *p = (volatile unsigned char *)ptr;
+    while (p && len--) *p++ = 0;
+}
+LONG c_amissl_RAND_priv_bytes(unsigned char *buf, LONG num) {
+    return c_amissl_RAND_bytes(buf, num);
+}
+LONG c_amissl_X509_get_version(const mbedtls_x509_crt *x) {
+    return x ? (LONG)(x->version - 1) : 0;
+}
+ULONG c_amissl_X509_get_serialNumber(const mbedtls_x509_crt *x) {
+    return x ? (ULONG)(uintptr_t)&x->serial : 0;
+}
+ULONG c_amissl_BIO_ctrl_pending(as_bio_t *b) {
+    return b && b->len > b->pos ? (ULONG)(b->len - b->pos) : 0U;
+}
+LONG c_amissl_BIO_gets(as_bio_t *b, char *buf, LONG size) {
+    if (!b || !buf || size <= 1 || !b->is_mem) return -1;
+    const unsigned char *src = b->ro_buf ? b->ro_buf : b->rw_buf;
+    if (!src || b->pos >= b->len) { buf[0] = '\0'; return 0; }
+    LONG n = 0;
+    while (n + 1 < size && b->pos < b->len) {
+        char c = (char)src[b->pos++];
+        buf[n++] = c;
+        if (c == '\n') break;
+    }
+    buf[n] = '\0';
+    return n;
+}
+LONG c_amissl_BIO_read_ex(as_bio_t *b, void *data, ULONG dlen, ULONG *readbytes) {
+    LONG r = c_amissl_BIO_read(b, data, (LONG)dlen);
+    if (r < 0) { if (readbytes) *readbytes = 0; return 0; }
+    if (readbytes) *readbytes = (ULONG)r;
+    return r > 0 ? 1 : 0;
+}
+LONG c_amissl_BIO_write_ex(as_bio_t *b, const void *data, ULONG dlen, ULONG *written) {
+    LONG r = c_amissl_BIO_write(b, data, (LONG)dlen);
+    if (r < 0) { if (written) *written = 0; return 0; }
+    if (written) *written = (ULONG)r;
+    return 1;
+}
 
 /* ---------------- Library Init & Generated 5,356-Slot LVO Table ---------------- */
 struct Library *amissl_init(struct Library *lib, APTR seglist, struct Library *sysbase) {

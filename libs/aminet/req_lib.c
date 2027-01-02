@@ -61,7 +61,7 @@ LONG c_REQ_TextRequest(APTR tr) {
     r.a[0] = 0; r.a[1] = (ULONG)(uintptr_t)tr; r.a[2] = 0; r.a[3] = 0;
     return (LONG)__amiga_lvo_call(g_int, -588 /* EasyRequestArgs */, &r);
 }
-LONG c_REQ_GetLong(APTR gs) { (void)gs; return 1; }
+LONG c_REQ_GetLong(APTR gs) { return gs ? 1 : 0; }
 ULONG c_REQ_RawKeyToAscii(ULONG rawkey, ULONG qual) {
     static const char map[64] = {
         '`','1','2','3','4','5','6','7','8','9','0','-','=','\\',0,'0',
@@ -78,7 +78,7 @@ ULONG c_REQ_RawKeyToAscii(ULONG rawkey, ULONG qual) {
     if ((qual & 0x03U) && c >= 'a' && c <= 'z') c = (char)(c - 32);
     return (ULONG)(unsigned char)c;
 }
-LONG c_REQ_NewGetString(APTR gs) { (void)gs; return 1; }
+LONG c_REQ_NewGetString(APTR gs) { return gs ? 1 : 0; }
 BOOL c_REQ_FileRequester(APTR fr) {
     if (!fr) return FALSE;
     if (!g_asl) g_asl = am_OpenLibrary("asl.library", 36);
@@ -115,14 +115,33 @@ LONG c_REQ_SimpleRequest(CONST_STRPTR text, CONST_STRPTR title) {
     return (LONG)__amiga_lvo_call(g_int, -588, &r);
 }
 LONG c_REQ_TwoGadRequest(CONST_STRPTR text, CONST_STRPTR pos, CONST_STRPTR neg) {
-    (void)pos; (void)neg;
-    return c_REQ_SimpleRequest(text, "Confirm");
+    if (!g_int || !text) return 0;
+    char gfmt[96];
+    const char *p = pos ? pos : "OK";
+    const char *n = neg ? neg : "Cancel";
+    int k = 0;
+    while (*p && k < 44) gfmt[k++] = *p++;
+    gfmt[k++] = '|';
+    while (*n && k < 94) gfmt[k++] = *n++;
+    gfmt[k] = '\0';
+    struct { ULONG es_StructSize, es_Flags; CONST_STRPTR es_Title, es_TextFormat, es_GadgetFormat; } es;
+    es.es_StructSize = sizeof(es); es.es_Flags = 0;
+    es.es_Title = "Confirm";
+    es.es_TextFormat = text;
+    es.es_GadgetFormat = gfmt;
+    am_regs_t r; memset(&r, 0, sizeof(r));
+    r.a[0] = 0; r.a[1] = (ULONG)(uintptr_t)&es; r.a[2] = 0; r.a[3] = 0;
+    return (LONG)__amiga_lvo_call(g_int, -588, &r);
 }
 ULONG c_REQ_GetFontHeightAndWidth(APTR rp, UWORD *w_out, UWORD *h_out) {
-    (void)rp;
-    if (w_out) *w_out = 8;
-    if (h_out) *h_out = 8;
-    return (8UL << 16) | 8UL;
+    UWORD fw = 8, fh = 8;
+    if (rp) {
+        UWORD *tf = *(UWORD **)((UBYTE *)rp + 52); /* rp->Font */
+        if (tf) { fh = tf[10] ? tf[10] : 8; fw = tf[12] ? tf[12] : 8; }
+    }
+    if (w_out) *w_out = fw;
+    if (h_out) *h_out = fh;
+    return ((ULONG)fh << 16) | (ULONG)fw;
 }
 
 AMINET_LIB_BASE_STUBS(req, req_init)

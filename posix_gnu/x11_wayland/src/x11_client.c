@@ -330,7 +330,7 @@ Display *XOpenDisplay(const char *display_name) {
 }
 
 int XCloseDisplay(Display *dpy) { if (!dpy) return 0; if (dpy->fd >= 0) close(dpy->fd); free(dpy); return 0; }
-int XFlush(Display *dpy) { (void)dpy; return 0; }
+int XFlush(Display *dpy) { return (dpy && dpy->fd >= 0) ? 0 : -1; }
 int XNoOp(Display *dpy) {
     uint8_t b[4] = { X_NoOperation, 0, 0, 1 };
     _aix_x11_next_seq(dpy);

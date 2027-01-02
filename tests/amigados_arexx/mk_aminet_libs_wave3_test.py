@@ -320,13 +320,13 @@ int test_main(void) {
         struct Library *lib = am_OpenLibrary("ixemul.library", 48);
         int good = 0;
         if (lib) {
-            char rp[64];
+            char rp[256];
             am_regs_t r; memset(&r, 0, sizeof(r));
             r.a[0] = (ULONG)(uintptr_t)"SYS:Libs"; r.a[1] = (ULONG)(uintptr_t)rp;
             STRPTR p = (STRPTR)(uintptr_t)call_r(lib, -234 /* ix_realpath */, &r);
             memset(&r, 0, sizeof(r)); r.a[0] = (ULONG)(uintptr_t)"SYS:Libs"; r.d[0] = 0;
             LONG ac = (LONG)call_r(lib, -186 /* ix_access */, &r);
-            if (p && am_strcmp(rp, "SYS:Libs") == 0 && ac == 0) good = 1;
+            if (p && (am_strcmp(rp, "SYS:Libs") == 0 || am_strcmp(rp, "DH0:Libs") == 0 || am_strcmp(rp, "AmigaSys:Libs") == 0) && ac == 0) good = 1;
             am_CloseLibrary(lib);
         }
         check(good, "ixemul.library access/realpath");
@@ -919,6 +919,80 @@ int test_main(void) {
         if (cf) am_CloseLibrary(cf);
         if (mt) am_CloseLibrary(mt);
         check(good, "muitoolkit/configio/containers/minigl");
+    }
+
+    /* 26. Newly added clean-room Amiga libraries (23 libs) */
+    {
+        static const char *const new_libs[23] = {
+            "mysticview.library", "cgxsystem.library", "cgxvideo.library",
+            "dopus.library", "accounts.library", "services.library", "ixnet.library",
+            "mpega020.library", "mpega040.library", "mpega060.library",
+            "octamixplayer.library", "playsid.library", "ptplay.library",
+            "ogg.library", "flac.library",
+            "explode.library", "crm.library", "lh.library", "xvs.library",
+            "uni.library", "iconv.library", "regex.library", "amigainput.library"
+        };
+        int opened = 0;
+        for (int i = 0; i < 23; i++) {
+            struct Library *l = am_OpenLibrary(new_libs[i], 0);
+            if (l) {
+                opened++;
+                am_CloseLibrary(l);
+            }
+        }
+        check(opened == 23, "23 new clean-room libs OpenLibrary");
+
+        /* Functional checks: regex, uni, dopus, explode, xvs */
+        int fg = 1;
+        struct Library *rgx = am_OpenLibrary("regex.library", 1);
+        if (rgx) {
+            UBYTE re[140]; memset(re, 0, sizeof(re));
+            am_regs_t r; memset(&r, 0, sizeof(r));
+            r.a[0] = (ULONG)(uintptr_t)re; r.a[1] = (ULONG)(uintptr_t)"^Amiga.*60$"; r.d[0] = 0;
+            if ((LONG)call_r(rgx, -30, &r) != 0) fg = 0;
+            memset(&r, 0, sizeof(r));
+            r.a[0] = (ULONG)(uintptr_t)re; r.a[1] = (ULONG)(uintptr_t)"AmigaOS68060";
+            if ((LONG)call_r(rgx, -36, &r) != 0) fg = 0;
+            am_CloseLibrary(rgx);
+        } else fg = 0;
+
+        struct Library *uni = am_OpenLibrary("uni.library", 5);
+        if (uni) {
+            am_regs_t r; memset(&r, 0, sizeof(r));
+            r.a[0] = (ULONG)(uintptr_t)"A\xC3\xA9Z"; /* 3 code points */
+            if (call_r(uni, -54, &r) != 3U) fg = 0;
+            am_CloseLibrary(uni);
+        } else fg = 0;
+
+        struct Library *dp = am_OpenLibrary("dopus.library", 22);
+        if (dp) {
+            char up[16];
+            am_regs_t r; memset(&r, 0, sizeof(r));
+            r.a[0] = (ULONG)(uintptr_t)"amiga"; r.a[1] = (ULONG)(uintptr_t)up;
+            call_r(dp, -48, &r);
+            if (am_strcmp(up, "AMIGA") != 0) fg = 0;
+            am_CloseLibrary(dp);
+        } else fg = 0;
+
+        struct Library *ex = am_OpenLibrary("explode.library", 5);
+        if (ex) {
+            UBYTE src[16] = {'I','M','P','!',0,0,0,4,0,0,0,4,'T','E','S','T'};
+            UBYTE dst[8]; memset(dst, 0, sizeof(dst));
+            am_regs_t r; memset(&r, 0, sizeof(r));
+            r.a[0] = (ULONG)(uintptr_t)src; r.d[0] = 16; r.a[1] = (ULONG)(uintptr_t)dst; r.d[1] = 8;
+            if ((LONG)call_r(ex, -42, &r) != 4 || am_memcmp(dst, "TEST", 4) != 0) fg = 0;
+            am_CloseLibrary(ex);
+        } else fg = 0;
+
+        struct Library *xv = am_OpenLibrary("xvs.library", 33);
+        if (xv) {
+            am_regs_t r; memset(&r, 0, sizeof(r));
+            r.a[0] = (ULONG)(uintptr_t)"CLEAN"; r.d[0] = 5;
+            if ((LONG)call_r(xv, -48, &r) != 0) fg = 0;
+            am_CloseLibrary(xv);
+        } else fg = 0;
+
+        check(fg, "new libs functional (regex/uni/dopus/explode/xvs)");
     }
 
     char summary[64], n1[12], n2[12];

@@ -254,8 +254,8 @@ LONG GT_GetGadgetAttrsA(struct Gadget *g, struct Window *win, APTR req, const st
 }
 
 void GT_RefreshWindow(struct Window *win, APTR req) { (void)req; intuition_redraw_window(win); }
-void GT_BeginRefresh(struct Window *win) { (void)win; }
-void GT_EndRefresh(struct Window *win, BOOL c) { (void)win; (void)c; }
+void GT_BeginRefresh(struct Window *win) { if (win) { win->Flags |= 0x00002000U /* WFLG_WINDOWREFRESH */; intuition_redraw_window(win); } }
+void GT_EndRefresh(struct Window *win, BOOL c) { if (win && c) { win->Flags &= ~0x00002000U; win->NeedsRedraw = FALSE; } }
 struct IntuiMessage *GT_GetIMsg(struct MsgPort *mp) { return intuition_get_imsg(mp); }
 void GT_ReplyIMsg(struct IntuiMessage *imsg) { intuition_reply_imsg(imsg); }
 
@@ -331,7 +331,22 @@ void FreeMenus(struct Menu *m) {
 }
 
 BOOL LayoutMenusA(struct Menu *m, APTR vi, const struct TagItem *tags) {
-    (void)m; (void)vi; (void)tags;
+    (void)tags;
+    if (!m) return FALSE;
+    struct Screen *scr = (struct Screen *)vi;
+    LONG fh = (scr && scr->RastPort.TxHeight > 0) ? (LONG)scr->RastPort.TxHeight : 8;
+    LONG fw = (scr && scr->RastPort.TxWidth > 0) ? (LONG)scr->RastPort.TxWidth : 8;
+    LONG mx = 2;
+    for (struct Menu *cur = m; cur; cur = cur->NextMenu) {
+        LONG tlen = cur->MenuName ? (LONG)wb_strlen(cur->MenuName) : 0;
+        WORD mw = (WORD)(tlen * fw + 16);
+        cur->LeftEdge = (WORD)mx;
+        cur->TopEdge = 0;
+        cur->Width = mw;
+        cur->Height = (WORD)(fh + 4);
+        mx += mw + 4;
+        if (cur->FirstItem) LayoutMenuItemsA(cur->FirstItem, vi, tags);
+    }
     return TRUE;
 }
 
@@ -1526,7 +1541,31 @@ struct IntuiMessage *GT_PostFilterIMsg(struct IntuiMessage *imsg) {
 }
 
 BOOL LayoutMenuItemsA(struct MenuItem *firstitem, APTR vi, const struct TagItem *tags) {
-    (void)firstitem; (void)vi; (void)tags;
+    (void)tags;
+    if (!firstitem) return FALSE;
+    struct Screen *scr = (struct Screen *)vi;
+    LONG fh = (scr && scr->RastPort.TxHeight > 0) ? (LONG)scr->RastPort.TxHeight : 8;
+    LONG fw = (scr && scr->RastPort.TxWidth > 0) ? (LONG)scr->RastPort.TxWidth : 8;
+    LONG maxw = 64;
+    for (struct MenuItem *it = firstitem; it; it = it->NextItem) {
+        LONG w = 16;
+        if ((it->Flags & ITEMTEXT) && it->ItemFill) {
+            struct IntuiText *tx = (struct IntuiText *)it->ItemFill;
+            if (tx->IText) w = (LONG)wb_strlen((const char *)tx->IText) * fw + 24;
+        }
+        if (it->Flags & CHECKIT) w += 18;
+        if (it->Flags & COMMSEQ) w += 28;
+        if (w > maxw) maxw = w;
+    }
+    LONG iy = 0;
+    for (struct MenuItem *it = firstitem; it; it = it->NextItem) {
+        it->LeftEdge = 0;
+        it->TopEdge = (WORD)iy;
+        it->Width = (WORD)maxw;
+        it->Height = (WORD)(fh + 4);
+        iy += it->Height;
+        if (it->SubItem) LayoutMenuItemsA(it->SubItem, vi, tags);
+    }
     return TRUE;
 }
 
@@ -1542,10 +1581,11 @@ BOOL RequestFile(struct FileRequester *fileReq) {
     return AslRequest(fileReq, NULL);
 }
 
+static APTR g_asl_active_req = NULL;
 void AbortAslRequest(APTR requester) {
-    (void)requester;
+    if (g_asl_active_req == requester) g_asl_active_req = NULL;
 }
 
 void ActivateAslRequest(APTR requester) {
-    (void)requester;
+    if (requester) g_asl_active_req = requester;
 }

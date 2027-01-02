@@ -55,6 +55,14 @@ int __posix_to_amiga_path(const char *posix_path, char *out, size_t cap) {
     return 0;
 }
 
-int __amiga_chkabort(void) { return 0; }
+extern unsigned long __amiga_lvo_call(void *base, long neg_lvo, const unsigned long *regs14);
+extern void *SysBase;
+
+int __amiga_chkabort(void) {
+    if (!SysBase) return 0;
+    unsigned long r[14] = {0};
+    unsigned long sig = __amiga_lvo_call(SysBase, -306 /* SetSignal */, r);
+    return (sig & (1UL << 12) /* SIGBREAKF_CTRL_C */) ? 1 : 0;
+}
 int chkabort(void) { return __amiga_chkabort(); }
 void __amiga_chkbkpt(void) { }

@@ -210,7 +210,11 @@ static ULONG read_planar_pen_row(const struct BitMap *bm, ULONG depth, ULONG sy,
     for (ULONG p = 0; p < depth; p++) {
         const UBYTE *pl = bm->Planes[p];
         uintptr_t pa = (uintptr_t)pl;
+#ifdef PFS3_FREESTANDING
         if (pa >= 0x00001000UL && pa < 0xE0000000UL && (pl[byte_off] & mask)) {
+#else
+        if (pa >= 0x00001000UL && pl != (const UBYTE *)(uintptr_t)0xFFFFFFFFUL && (pl[byte_off] & mask)) {
+#endif
             pen |= (1UL << p);
         }
     }

@@ -3061,12 +3061,14 @@ static int dos_dl_match_flags(const dos_list_ent_t *e, ULONG flags) {
     return 0;
 }
 
+static LONG g_doslist_lock_cnt = 0;
 APTR dos_LockDosList(ULONG flags) {
     (void)flags;
+    g_doslist_lock_cnt++;
     dos_rebuild_doslist();
     return (g_dl_ents && g_dl_cnt > 0) ? (APTR)&g_dl_ents[0] : NULL;
 }
-void dos_UnLockDosList(ULONG flags) { (void)flags; }
+void dos_UnLockDosList(ULONG flags) { (void)flags; if (g_doslist_lock_cnt > 0) g_doslist_lock_cnt--; }
 APTR dos_AttemptLockDosList(ULONG flags) { return dos_LockDosList(flags); }
 
 APTR dos_NextDosEntry(APTR dlist, ULONG flags) {
@@ -3503,8 +3505,12 @@ LONG dos_VFWritef(BPTR fh, const char *fmt, const LONG *argv) {
     return n;
 }
 
-LONG dos_SetVBuf(BPTR fh, STRPTR buf, LONG type, LONG size) {
-    (void)fh; (void)buf; (void)type; (void)size;
+LONG dos_SetVBuf(BPTR fh_b, STRPTR buf, LONG type, LONG size) {
+    dos_fh_t *fh = fh_from_bptr(fh_b);
+    if (!fh) { dos_set_ioerr(206); return -1; }
+    if (type != 0 && type != 1 && type != 2) return -1;
+    if (buf) fh->fh_Buf = MKBADDR(buf);
+    fh->fh_Arg2 = size;
     return 0;
 }
 
@@ -3679,7 +3685,13 @@ void dos_ReplyPkt(APTR dp_p, LONG res1, LONG res2) {
 
 void dos_AbortPkt(APTR port_p, APTR pkt_p) {
     (void)port_p;
-    (void)pkt_p;
+    if (!pkt_p) return;
+    uint8_t *dp = (uint8_t *)pkt_p;
+    struct MsgPort *reply = (struct MsgPort *)(uintptr_t)fs_rd32be(dp + 4);
+    struct Message *msg = (struct Message *)(uintptr_t)fs_rd32be(dp + 0);
+    fs_wr32be(dp + 12, 0U);
+    fs_wr32be(dp + 16, 304U /* ERROR_BREAK */);
+    if (reply && msg) exec_put_msg(reply, msg);
 }
 
 /* 64-slot DOS record locking table */

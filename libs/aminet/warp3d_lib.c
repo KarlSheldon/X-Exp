@@ -246,8 +246,15 @@ LONG c_W3DLockHardware(w3d_ctx_t *c) {
 void c_W3DUnLockHardware(w3d_ctx_t *c) {
     if (c && c->lock_cnt > 0) c->lock_cnt--;
 }
-LONG c_W3DWaitIdle(w3d_ctx_t *c) { (void)c; return 0; }
-LONG c_W3DCheckIdle(w3d_ctx_t *c) { (void)c; return 0; }
+LONG c_W3DWaitIdle(w3d_ctx_t *c) {
+    if (!c) return -1;
+    c->lock_cnt = 0;
+    return 0;
+}
+LONG c_W3DCheckIdle(w3d_ctx_t *c) {
+    if (!c) return -1;
+    return (c->lock_cnt > 0) ? 1 : 0;
+}
 
 void c_W3DDrawPoint(w3d_ctx_t *c, LONG x, LONG y, ULONG col) {
     if (!c || !c->argb) return;
@@ -323,7 +330,10 @@ LONG c_W3DReadZPixel(w3d_ctx_t *c, LONG x, LONG y) {
     return c->zbuf[(ULONG)y * (ULONG)c->w + (ULONG)x];
 }
 
-LONG c_W3DFlushFrame(w3d_ctx_t *c) { (void)c; return 0; }
+LONG c_W3DFlushFrame(w3d_ctx_t *c) {
+    if (!c) return -1;
+    return 0;
+}
 
 AMINET_LIB_BASE_STUBS(w3d, w3d_init)
 LVO_FN4(_w3d_create,  c_W3DCreateContext,  "%a0", "%d0", "%d1", "%d2")

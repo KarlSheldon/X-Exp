@@ -67,7 +67,14 @@ LONG c_miami_sysctl(const char *name, APTR oldp, ULONG *oldlenp, APTR newp, ULON
     }
     return 0;
 }
-LONG c_miami_set_socks(APTR addr, LONG port) { (void)addr; (void)port; return 0; }
+static ULONG g_miami_socks_ip = 0;
+static LONG  g_miami_socks_port = 0;
+LONG c_miami_set_socks(APTR addr, LONG port) {
+    if (addr) memcpy(&g_miami_socks_ip, addr, 4);
+    else g_miami_socks_ip = 0;
+    g_miami_socks_port = port;
+    return 0;
+}
 LONG c_miami_is_online(const char *ifname) {
     if (g_mb && g_mb->online_override == 2U) return 0;
     ULONG st = 0;
@@ -80,7 +87,14 @@ void c_miami_on_offline(const char *ifname, LONG online) {
     (void)ifname;
     if (g_mb) g_mb->online_override = online ? 1U : 2U;
 }
-LONG c_miami_get_pid(void) { return 1; }
+LONG c_miami_get_pid(void) {
+    if (g_sysbase) {
+        am_regs_t r; memset(&r, 0, sizeof(r));
+        ULONG t = __amiga_lvo_call(g_sysbase, -294 /* FindTask */, &r);
+        if (t) return (LONG)(t & 0x7FFFFFFFUL);
+    }
+    return 1;
+}
 ULONG c_miami_get_creds(void) { return 0; }
 ULONG c_miami_open_ssl(APTR tags) {
     if (!g_mb) return 0;
@@ -105,7 +119,10 @@ void c_miami_close_ssl(void) {
 LONG c_miami_supports_ipv6(void) { return 0; }
 ULONG c_miami_get_res_opts(void) { return g_mb ? g_mb->res_options : 0U; }
 void c_miami_set_res_opts(ULONG opts) { if (g_mb) g_mb->res_options = opts; }
-LONG c_miami_get_hw_len(const char *ifname) { (void)ifname; return 6; }
+LONG c_miami_get_hw_len(const char *ifname) {
+    if (ifname && am_stricmp(ifname, "lo0") == 0) return 0;
+    return 6;
+}
 ULONG c_miami_get_udp_ports(void) { return 0; }
 ULONG c_miami_get_tcp_ports(void) { return 0; }
 ULONG c_miami_get_ip_addr(const char *ifname) {

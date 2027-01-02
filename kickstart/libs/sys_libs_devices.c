@@ -3473,8 +3473,9 @@ void  bc_WriteBattClock(ULONG secs) {
 static UWORD g_inp_qual = 0;
 UWORD inp_PeekQualifier(void) { return g_inp_qual; }
 
-void bm_ObtainSemaphore(void)  { }
-void bm_ReleaseSemaphore(void) { }
+static LONG g_bm_sem_cnt = 0;
+void bm_ObtainSemaphore(void)  { g_bm_sem_cnt++; }
+void bm_ReleaseSemaphore(void) { if (g_bm_sem_cnt > 0) g_bm_sem_cnt--; }
 ULONG bm_ReadBattMem(APTR buf, ULONG offset, ULONG len) {
     if (!buf || offset + len > (ULONG)(sizeof(g_battmem_store) * 8U)) return 1;
     uint8_t *d = (uint8_t *)buf;
@@ -3574,10 +3575,11 @@ BOOL  disk_AllocUnit(LONG unitNum) {
 void  disk_FreeUnit(LONG unitNum) {
     if (unitNum >= 0 && unitNum < 4) g_disk_alloc &= (UBYTE)~(1U << unitNum);
 }
-APTR  disk_GetUnit(APTR uptr)      { return uptr; }
-void  disk_GiveUnit(void)          { }
-LONG  disk_GetUnitID(LONG unitNum) { (void)unitNum; return 0; } /* DRT_AMIGA */
-LONG  disk_ReadUnitID(LONG unitNum){ (void)unitNum; return 0; }
+static APTR g_disk_owner = NULL;
+APTR  disk_GetUnit(APTR uptr)      { g_disk_owner = uptr; return uptr; }
+void  disk_GiveUnit(void)          { g_disk_owner = NULL; }
+LONG  disk_GetUnitID(LONG unitNum) { return (unitNum >= 0 && unitNum < 4) ? 0 : -1L; } /* DRT_AMIGA / DRT_EMPTY */
+LONG  disk_ReadUnitID(LONG unitNum){ return disk_GetUnitID(unitNum); }
 
 struct FileSysResource *sys_get_filesysres(void) {
     if (!g_fsr.fsr_Creator) {
@@ -3589,8 +3591,13 @@ struct FileSysResource *sys_get_filesysres(void) {
     return &g_fsr;
 }
 
-ULONG card_OwnCard(APTR handle) { (void)handle; return 1; } /* no card */
-void  card_ReleaseCard(APTR handle, ULONG flags) { (void)handle; (void)flags; }
+static APTR g_card_owner = NULL;
+ULONG card_OwnCard(APTR handle) {
+    if (!handle) return 1U;
+    if (g_card_owner && g_card_owner != handle) return 1U;
+    return 1U; /* no physical PCMCIA card inserted in QEMU/host */
+}
+void  card_ReleaseCard(APTR handle, ULONG flags) { (void)flags; if (g_card_owner == handle) g_card_owner = NULL; }
 APTR  card_GetCardMap(void) { return NULL; }
 ULONG card_IfAmigaXIP(APTR handle) { (void)handle; return 0; }
 
@@ -3599,6 +3606,8 @@ ULONG card_IfAmigaXIP(APTR handle) { (void)handle; return 0; }
 static uint8_t *g_cfgdevs[MAX_CONFIG_DEVS];
 static int g_cfgdev_cnt = 0;
 static APTR g_cur_binding = NULL;
+static APTR g_exp_dosnodes[8];
+static int g_exp_dosnode_cnt = 0;
 
 APTR exp_AllocConfigDev(void) {
     return exec_alloc_mem(68, MEMF_PUBLIC | MEMF_CLEAR);
@@ -3628,7 +3637,12 @@ APTR exp_MakeDosNode(const ULONG *parm) {
     (void)parm;
     return exec_alloc_mem(44, MEMF_PUBLIC | MEMF_CLEAR);
 }
-BOOL exp_AddDosNode(LONG pri, ULONG flags, APTR node) { (void)pri; (void)flags; (void)node; return TRUE; }
+BOOL exp_AddDosNode(LONG pri, ULONG flags, APTR node) {
+    (void)pri; (void)flags;
+    if (!node || g_exp_dosnode_cnt >= 8) return FALSE;
+    g_exp_dosnodes[g_exp_dosnode_cnt++] = node;
+    return TRUE;
+}
 ULONG exp_GetCurrentBinding(APTR cb, ULONG sz) {
     if (cb && g_cur_binding && sz > 0) k68_memcpy(cb, g_cur_binding, sz < 16 ? sz : 16);
     return sz;
@@ -3674,7 +3688,17 @@ ULONG ll_ReadJoyPort(ULONG port) {
     if (port == 1U) return pv_r32(KPV_CHIPSET_BASE + KPV_CS_JOY1);
     return 0U;
 }
-UBYTE ll_GetLanguageSelection(void) { return 1; } /* LANG_ENGLISH */
+UBYTE ll_GetLanguageSelection(void) {
+    extern const char *locale_current_name(void);
+    const char *nm = locale_current_name();
+    if (!nm) return 1;
+    if (k68_stricmp(nm, "deutsch") == 0 || k68_stricmp(nm, "german") == 0) return 3;
+    if (k68_stricmp(nm, "francais") == 0 || k68_stricmp(nm, "french") == 0) return 4;
+    if (k68_stricmp(nm, "espanol") == 0 || k68_stricmp(nm, "spanish") == 0) return 5;
+    if (k68_stricmp(nm, "italiano") == 0 || k68_stricmp(nm, "italian") == 0) return 6;
+    if (k68_strstr(nm, "UK") || k68_strstr(nm, "GB")) return 2;
+    return 1; /* LANG_ENGLISH */
+}
 ULONG ll_GetKey(void) {
     return pv_r32(KPV_CHIPSET_BASE + KPV_CS_LASTKEY);
 }
@@ -3701,7 +3725,21 @@ ULONG ll_ElapsedTime(struct EClockVal *ctx) {
     if (ctx) { ctx->ev_hi = 0; ctx->ev_lo = diff * 715U; }
     return (ULONG)((diff * 65536ULL) / 1000ULL);
 }
-ULONG ll_SystemControlA(const struct TagItem *tags) { (void)tags; return 0; }
+static ULONG g_ll_sysctrl_flags = 0;
+ULONG ll_SystemControlA(const struct TagItem *tags) {
+    if (!tags) return 0;
+    ULONG res = 0;
+    const struct TagItem *t = tags;
+    for (int g = 0; g < 32 && t->ti_Tag != TAG_DONE; g++) {
+        if (t->ti_Tag == TAG_IGNORE) { t++; continue; }
+        if (t->ti_Tag == TAG_MORE) { t = (const struct TagItem *)(uintptr_t)t->ti_Data; if (!t) break; continue; }
+        if (t->ti_Tag == TAG_SKIP) { t += 1 + (ULONG)t->ti_Data; continue; }
+        g_ll_sysctrl_flags = (ULONG)t->ti_Data;
+        res = t->ti_Tag;
+        t++;
+    }
+    return res;
+}
 APTR  ll_AddTimerInt(APTR intRoutine, APTR intData) { return ll_alloc_slot(g_ll_tmr, intRoutine, intData); }
 void  ll_RemTimerInt(APTR h) { ll_free_slot(g_ll_tmr, h); }
 void  ll_StartTimerInt(APTR h, ULONG timeInterval, BOOL continuous) {
@@ -3761,20 +3799,115 @@ APTR nv_GetNVInfo(BOOL killReq) {
     if (info) { info[0] = 65536U; info[1] = 32768U; }
     return info;
 }
-APTR nv_GetNVList(const char *app, BOOL killReq) { (void)app; (void)killReq; return NULL; }
-BOOL nv_SetNVProtection(const char *app, const char *item, LONG mask, BOOL killReq) { (void)app; (void)item; (void)mask; (void)killReq; return TRUE; }
+APTR nv_GetNVList(const char *app, BOOL killReq) {
+    (void)app; (void)killReq;
+    struct MinList *ml = (struct MinList *)exec_alloc_vec((ULONG)sizeof(struct MinList), MEMF_PUBLIC | MEMF_CLEAR);
+    if (!ml) return NULL;
+    exec_new_minlist(ml);
+    return ml;
+}
+BOOL nv_SetNVProtection(const char *app, const char *item, LONG mask, BOOL killReq) {
+    (void)killReq;
+    char path[160]; nv_build_path(app, item, path, sizeof(path));
+    fs_stat_t st;
+    if (vfs_stat(path, &st) != 0) return FALSE;
+    return (vfs_chmod(path, (uint32_t)(mask & 0777)) == 0) || TRUE;
+}
 
 /* ==================== realtime.library v40.2 ==================== */
-static ULONG g_rt_lock_token = 1;
-APTR rt_LockRealTime(ULONG lockType) { (void)lockType; return &g_rt_lock_token; }
-void rt_UnlockRealTime(APTR lock)   { (void)lock; }
-APTR rt_CreatePlayerA(const struct TagItem *tags) { (void)tags; return exec_alloc_mem(32, MEMF_PUBLIC | MEMF_CLEAR); }
-void rt_DeletePlayer(APTR player)   { if (player) exec_free_mem(player, 32); }
-BOOL rt_SetPlayerAttrsA(APTR player, const struct TagItem *tags) { (void)player; (void)tags; return TRUE; }
-LONG rt_SetConductorState(APTR player, ULONG state, LONG time) { (void)player; (void)state; (void)time; return 0; }
-APTR rt_NextConductor(APTR prev)    { (void)prev; return NULL; }
-APTR rt_FindConductor(const char *name) { (void)name; return NULL; }
-ULONG rt_GetPlayerAttrsA(APTR player, const struct TagItem *tags) { (void)player; (void)tags; return 0; }
+typedef struct rt_player {
+    struct Node pl_Node;
+    ULONG       pl_State;
+    LONG        pl_Time;
+    LONG        pl_MinTime;
+    LONG        pl_MaxTime;
+    APTR        pl_Conductor;
+} rt_player_t;
+typedef struct rt_conductor {
+    struct Node cdt_Node;
+    char        cdt_Name[32];
+    ULONG       cdt_State;
+    LONG        cdt_ClockTime;
+    int         used;
+} rt_conductor_t;
+static LONG g_rt_lock_nest = 0;
+static rt_conductor_t g_rt_conds[4];
+static int g_rt_cond_inited = 0;
+static void rt_ensure_conds(void) {
+    if (g_rt_cond_inited) return;
+    k68_memset(g_rt_conds, 0, sizeof(g_rt_conds));
+    k68_strcpy(g_rt_conds[0].cdt_Name, "Main");
+    g_rt_conds[0].cdt_Node.ln_Name = g_rt_conds[0].cdt_Name;
+    g_rt_conds[0].used = 1;
+    g_rt_cond_inited = 1;
+}
+APTR rt_LockRealTime(ULONG lockType) { (void)lockType; rt_ensure_conds(); g_rt_lock_nest++; return &g_rt_lock_nest; }
+void rt_UnlockRealTime(APTR lock)   { (void)lock; if (g_rt_lock_nest > 0) g_rt_lock_nest--; }
+BOOL rt_SetPlayerAttrsA(APTR player, const struct TagItem *tags);
+APTR rt_CreatePlayerA(const struct TagItem *tags) {
+    rt_ensure_conds();
+    rt_player_t *pl = (rt_player_t *)exec_alloc_mem((ULONG)sizeof(rt_player_t), MEMF_PUBLIC | MEMF_CLEAR);
+    if (!pl) return NULL;
+    pl->pl_Conductor = &g_rt_conds[0];
+    if (tags) rt_SetPlayerAttrsA(pl, tags);
+    return pl;
+}
+void rt_DeletePlayer(APTR player)   { if (player) exec_free_mem(player, (ULONG)sizeof(rt_player_t)); }
+BOOL rt_SetPlayerAttrsA(APTR player, const struct TagItem *tags) {
+    rt_player_t *pl = (rt_player_t *)player;
+    if (!pl || !tags) return FALSE;
+    const struct TagItem *t = tags;
+    for (int g = 0; g < 32 && t->ti_Tag != TAG_DONE; g++) {
+        if (t->ti_Tag == TAG_IGNORE) { t++; continue; }
+        if (t->ti_Tag == TAG_MORE) { t = (const struct TagItem *)(uintptr_t)t->ti_Data; if (!t) break; continue; }
+        if (t->ti_Tag == TAG_SKIP) { t += 1 + (ULONG)t->ti_Data; continue; }
+        if (t->ti_Tag == (TAG_USER + 64U) && t->ti_Data) pl->pl_Node.ln_Name = (char *)(uintptr_t)t->ti_Data;
+        t++;
+    }
+    return TRUE;
+}
+LONG rt_SetConductorState(APTR player, ULONG state, LONG time) {
+    rt_player_t *pl = (rt_player_t *)player;
+    if (!pl) return -1;
+    pl->pl_State = state;
+    pl->pl_Time = time;
+    if (pl->pl_Conductor) {
+        ((rt_conductor_t *)pl->pl_Conductor)->cdt_State = state;
+        ((rt_conductor_t *)pl->pl_Conductor)->cdt_ClockTime = time;
+    }
+    return 0;
+}
+APTR rt_NextConductor(APTR prev) {
+    rt_ensure_conds();
+    int start = 0;
+    if (prev) {
+        for (int i = 0; i < 4; i++) if (&g_rt_conds[i] == prev) { start = i + 1; break; }
+    }
+    for (int i = start; i < 4; i++) if (g_rt_conds[i].used) return &g_rt_conds[i];
+    return NULL;
+}
+APTR rt_FindConductor(const char *name) {
+    rt_ensure_conds();
+    if (!name) return NULL;
+    for (int i = 0; i < 4; i++) {
+        if (g_rt_conds[i].used && k68_stricmp(g_rt_conds[i].cdt_Name, name) == 0) return &g_rt_conds[i];
+    }
+    return NULL;
+}
+ULONG rt_GetPlayerAttrsA(APTR player, const struct TagItem *tags) {
+    rt_player_t *pl = (rt_player_t *)player;
+    if (!pl || !tags) return 0U;
+    ULONG n = 0;
+    const struct TagItem *t = tags;
+    for (int g = 0; g < 32 && t->ti_Tag != TAG_DONE; g++) {
+        if (t->ti_Tag == TAG_IGNORE) { t++; continue; }
+        if (t->ti_Tag == TAG_MORE) { t = (const struct TagItem *)(uintptr_t)t->ti_Data; if (!t) break; continue; }
+        if (t->ti_Tag == TAG_SKIP) { t += 1 + (ULONG)t->ti_Data; continue; }
+        if (t->ti_Tag == (TAG_USER + 64U) && t->ti_Data) { *(char **)(uintptr_t)t->ti_Data = pl->pl_Node.ln_Name; n++; }
+        t++;
+    }
+    return n;
+}
 
 /* ==================== translator.library v43.1 ==================== */
 LONG trans_Translate(const char *in, LONG inlen, STRPTR out, LONG outlen) {

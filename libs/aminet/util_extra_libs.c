@@ -256,6 +256,8 @@ typedef struct {
     ULONG color;
     ULONG prim_mode;
     ULONG verts;
+    ULONG clear_mask;
+    ULONG flush_cnt;
 } mgl_ctx_t;
 static mgl_ctx_t *g_mgl_cur = NULL;
 static struct Library *g_agl = NULL;
@@ -273,14 +275,18 @@ mgl_ctx_t *c_MGL_CreateContext(ULONG w, ULONG h) {
 }
 void c_MGL_DestroyContext(mgl_ctx_t *c) { if (g_mgl_cur == c) g_mgl_cur = NULL; if (c) am_FreeMem(c, sizeof(*c)); }
 void c_MGL_MakeCurrent(mgl_ctx_t *c) { g_mgl_cur = c; }
-void c_MGL_Clear(ULONG mask) { (void)mask; }
+void c_MGL_Clear(ULONG mask) {
+    if (g_mgl_cur) g_mgl_cur->clear_mask = mask;
+}
 void c_MGL_Begin(ULONG mode) { if (g_mgl_cur) { g_mgl_cur->prim_mode = mode; g_mgl_cur->verts = 0; } }
 void c_MGL_End(void) { if (g_mgl_cur) g_mgl_cur->prim_mode = 0; }
 void c_MGL_Vertex3f(LONG x, LONG y, LONG z) { (void)x; (void)y; (void)z; if (g_mgl_cur) g_mgl_cur->verts++; }
 void c_MGL_Color3f(ULONG r, ULONG g, ULONG b) {
     if (g_mgl_cur) g_mgl_cur->color = 0xFF000000UL | ((r & 0xFFU) << 16) | ((g & 0xFFU) << 8) | (b & 0xFFU);
 }
-void c_MGL_Flush(void) {}
+void c_MGL_Flush(void) {
+    if (g_mgl_cur) g_mgl_cur->flush_cnt++;
+}
 CONST_STRPTR c_MGL_GetString(ULONG name) {
     if (name == 0x1F00) return "AmI x64 MiniGL";
     if (name == 0x1F01) return g_agl ? "MiniGL 2.5 (agl.library)" : "MiniGL 2.5 (SW)";

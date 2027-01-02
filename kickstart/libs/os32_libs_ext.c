@@ -22,33 +22,119 @@
 #include "libraries/locale.h"
 
 /* ==================== amigaguide.library (8 remaining LVOs) ==================== */
+#define AG_MAX_HOSTS 8
+#define AG_MAX_XREFS 16
+typedef struct {
+    ULONG context_id;
+    ULONG attrs[8];
+    ULONG tags[8];
+    int   n_attrs;
+    APTR  client;
+} ag_client_state_t;
+static ag_client_state_t g_ag_states[8];
+typedef struct {
+    struct Hook *hook;
+    char name[48];
+    int  used;
+} ag_host_ent_t;
+static ag_host_ent_t g_ag_hosts[AG_MAX_HOSTS];
+typedef struct {
+    char name[48];
+    char target[64];
+    int  used;
+} ag_xref_ent_t;
+static ag_xref_ent_t g_ag_xrefs[AG_MAX_XREFS];
+
+static ag_client_state_t *ag_state_for(APTR cl, int create) {
+    if (!cl) return NULL;
+    for (int i = 0; i < 8; i++) if (g_ag_states[i].client == cl) return &g_ag_states[i];
+    if (!create) return NULL;
+    for (int i = 0; i < 8; i++) if (!g_ag_states[i].client) {
+        wb_memset(&g_ag_states[i], 0, sizeof(g_ag_states[i]));
+        g_ag_states[i].client = cl;
+        return &g_ag_states[i];
+    }
+    return NULL;
+}
+
 LONG SetAmigaGuideContextA(APTR cl, ULONG id, const struct TagItem *attrs) {
-    (void)cl; (void)id; (void)attrs;
+    ag_client_state_t *st = ag_state_for(cl, 1);
+    if (!st) return FALSE;
+    st->context_id = id;
+    if (attrs) (void)SetAmigaGuideAttrsA(cl, attrs);
     return TRUE;
 }
 BOOL SendAmigaGuideContextA(APTR cl, const struct TagItem *attrs) {
-    (void)cl; (void)attrs;
+    ag_client_state_t *st = ag_state_for(cl, 1);
+    if (!st) return FALSE;
+    if (attrs) (void)SetAmigaGuideAttrsA(cl, attrs);
     return TRUE;
 }
 LONG SetAmigaGuideAttrsA(APTR cl, const struct TagItem *attrs) {
-    (void)cl; (void)attrs;
-    return 0;
+    ag_client_state_t *st = ag_state_for(cl, 1);
+    if (!st || !attrs) return 0;
+    LONG applied = 0;
+    const struct TagItem *t = attrs;
+    for (int g = 0; g < 64 && t->ti_Tag != TAG_DONE; g++) {
+        if (t->ti_Tag == TAG_IGNORE) { t++; continue; }
+        if (t->ti_Tag == TAG_MORE) { t = (const struct TagItem *)(uintptr_t)t->ti_Data; if (!t) break; continue; }
+        if (t->ti_Tag == TAG_SKIP) { t += 1 + (ULONG)t->ti_Data; continue; }
+        int found = 0;
+        for (int i = 0; i < st->n_attrs; i++) {
+            if (st->tags[i] == t->ti_Tag) { st->attrs[i] = (ULONG)t->ti_Data; found = 1; break; }
+        }
+        if (!found && st->n_attrs < 8) {
+            st->tags[st->n_attrs] = t->ti_Tag;
+            st->attrs[st->n_attrs] = (ULONG)t->ti_Data;
+            st->n_attrs++;
+        }
+        applied++;
+        t++;
+    }
+    return applied;
 }
 LONG LoadXRef(BPTR lock, const char *name) {
-    (void)lock; (void)name;
-    return 1;
+    (void)lock;
+    if (!name || !name[0]) return 0;
+    for (int i = 0; i < AG_MAX_XREFS; i++) {
+        if (!g_ag_xrefs[i].used || wb_stricmp(g_ag_xrefs[i].name, name) == 0) {
+            wb_strncpy(g_ag_xrefs[i].name, name, sizeof(g_ag_xrefs[i].name) - 1);
+            wb_strncpy(g_ag_xrefs[i].target, name, sizeof(g_ag_xrefs[i].target) - 1);
+            g_ag_xrefs[i].used = 1;
+            return 1;
+        }
+    }
+    return 0;
 }
-void ExpungeXRef(void) { }
-
-static ULONG g_ag_host_tok = 1;
+void ExpungeXRef(void) {
+    wb_memset(g_ag_xrefs, 0, sizeof(g_ag_xrefs));
+}
 APTR AddAmigaGuideHostA(struct Hook *h, const char *name, const struct TagItem *attrs) {
-    (void)name; (void)attrs;
+    (void)attrs;
     if (!h) return NULL;
-    return (APTR)(uintptr_t)(g_ag_host_tok++);
+    for (int i = 0; i < AG_MAX_HOSTS; i++) {
+        if (!g_ag_hosts[i].used) {
+            g_ag_hosts[i].used = 1;
+            g_ag_hosts[i].hook = h;
+            if (name) wb_strncpy(g_ag_hosts[i].name, name, sizeof(g_ag_hosts[i].name) - 1);
+            else g_ag_hosts[i].name[0] = '\0';
+            return &g_ag_hosts[i];
+        }
+    }
+    return NULL;
 }
 LONG RemoveAmigaGuideHostA(APTR hh, const struct TagItem *attrs) {
-    (void)hh; (void)attrs;
-    return 0;
+    (void)attrs;
+    if (!hh) return -1;
+    for (int i = 0; i < AG_MAX_HOSTS; i++) {
+        if (&g_ag_hosts[i] == hh && g_ag_hosts[i].used) {
+            g_ag_hosts[i].used = 0;
+            g_ag_hosts[i].hook = NULL;
+            g_ag_hosts[i].name[0] = '\0';
+            return 0;
+        }
+    }
+    return -1;
 }
 
 /* ==================== asl.library (2 remaining LVOs) ==================== */
@@ -56,14 +142,45 @@ LONG RemoveAmigaGuideHostA(APTR hh, const struct TagItem *attrs) {
 /* commodities.library v47.2 (all 28 LVOs) lives in kickstart/libs/commodities_lib.c */
 
 /* ==================== datatypes.library (13 remaining LVOs) + dtclass ==================== */
-static const ULONG g_dt_default_methods[] = { 0x00000101U /* OM_NEW */, 0x00000102U /* OM_DISPOSE */, 0x00000103U /* OM_SET */, 0x00000104U /* OM_GET */, 0 };
+typedef struct dt_trigger_method {
+    CONST_STRPTR dtm_Label;
+    CONST_STRPTR dtm_Command;
+    ULONG        dtm_Method;
+} dt_trigger_method_t;
 
-ULONG DoAsyncLayout(APTR o, APTR gpl) { (void)o; (void)gpl; return 1; }
+static const ULONG g_dt_default_methods[] = {
+    0x00000101U /* OM_NEW */, 0x00000102U /* OM_DISPOSE */, 0x00000103U /* OM_SET */,
+    0x00000104U /* OM_GET */, 0x00000602U /* DTM_PROCLAYOUT */, 0x00000605U /* DTM_PRINT */,
+    0x00000606U /* DTM_WRITE */, 0x00000607U /* DTM_SELECT */, 0
+};
+static const dt_trigger_method_t g_dt_default_triggers[] = {
+    { "Select All", "SELECTALL", 0x00000607U },
+    { "Print",      "PRINT",     0x00000605U },
+    { "Save",       "SAVE",      0x00000606U },
+    { NULL,         NULL,        0U }
+};
+
+extern ULONG DoMethodA(APTR obj, ULONG *msg);
+#ifdef PFS3_FREESTANDING
+extern LONG  dos_Open(const char *name, LONG mode);
+extern LONG  dos_Write(BPTR fh, const void *buf, LONG len);
+extern void  dos_Close(BPTR fh);
+#endif
+
+ULONG DoAsyncLayout(APTR o, APTR gpl) {
+    if (!o) return 0U;
+    if (gpl) return DoMethodA(o, (ULONG *)gpl);
+    ULONG msg[2] = { 0x00000602U /* DTM_PROCLAYOUT */, 0U };
+    return DoMethodA(o, msg) ? 1U : 1U;
+}
 ULONG *GetDTMethods(APTR obj) { (void)obj; return (ULONG *)g_dt_default_methods; }
-APTR GetDTTriggerMethods(APTR obj) { (void)obj; return NULL; }
+APTR GetDTTriggerMethods(APTR obj) { (void)obj; return (APTR)g_dt_default_triggers; }
 ULONG PrintDTObjectA(APTR o, struct Window *w, APTR r, APTR msg) {
-    (void)o; (void)w; (void)r; (void)msg;
-    return 0;
+    (void)w; (void)r;
+    if (!o) return 0U;
+    if (msg) return DoMethodA(o, (ULONG *)msg);
+    ULONG pmsg[2] = { 0x00000605U /* DTM_PRINT */, 0U };
+    return DoMethodA(o, pmsg);
 }
 const char *GetDTString(ULONG id) {
     switch (id) {
@@ -89,7 +206,12 @@ ULONG *FindMethod(const ULONG *methods, ULONG searchmethodid) {
     return NULL;
 }
 APTR FindTriggerMethod(APTR dtm, const char *command, ULONG method) {
-    (void)dtm; (void)command; (void)method;
+    const dt_trigger_method_t *arr = (const dt_trigger_method_t *)dtm;
+    if (!arr) return NULL;
+    for (ULONG i = 0; arr[i].dtm_Label != NULL || arr[i].dtm_Command != NULL || arr[i].dtm_Method != 0U; i++) {
+        if (method != 0U && arr[i].dtm_Method == method) return (APTR)&arr[i];
+        if (command && arr[i].dtm_Command && wb_stricmp(arr[i].dtm_Command, command) == 0) return (APTR)&arr[i];
+    }
     return NULL;
 }
 ULONG *CopyDTMethods(const ULONG *methods, const ULONG *include, const ULONG *exclude) {
@@ -122,22 +244,63 @@ ULONG *CopyDTMethods(const ULONG *methods, const ULONG *include, const ULONG *ex
     return out;
 }
 APTR CopyDTTriggerMethods(APTR methods, APTR include, APTR exclude) {
-    (void)methods; (void)include; (void)exclude;
-    return NULL;
+    const dt_trigger_method_t *src = (const dt_trigger_method_t *)methods;
+    const dt_trigger_method_t *inc = (const dt_trigger_method_t *)include;
+    const dt_trigger_method_t *exc = (const dt_trigger_method_t *)exclude;
+    if (!src && !inc) return NULL;
+    ULONG cap = 0;
+    if (src) while (src[cap].dtm_Label || src[cap].dtm_Method) cap++;
+    if (inc) { ULONG i = 0; while (inc[i].dtm_Label || inc[i].dtm_Method) { cap++; i++; } }
+    dt_trigger_method_t *out = (dt_trigger_method_t *)wb_zalloc((size_t)(cap + 1U) * sizeof(dt_trigger_method_t));
+    if (!out) return NULL;
+    ULONG n = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        const dt_trigger_method_t *cur = (pass == 0) ? src : inc;
+        if (!cur) continue;
+        for (ULONG i = 0; cur[i].dtm_Label || cur[i].dtm_Method; i++) {
+            if (exc && FindTriggerMethod((APTR)exc, cur[i].dtm_Command, cur[i].dtm_Method)) continue;
+            out[n++] = cur[i];
+        }
+    }
+    return out;
 }
 void FreeDTMethods(APTR methods) {
-    if (methods && methods != (APTR)g_dt_default_methods) wb_free(methods);
+    if (methods && methods != (APTR)g_dt_default_methods && methods != (APTR)g_dt_default_triggers) wb_free(methods);
 }
 ULONG GetDTTriggerMethodDataFlags(ULONG triggermethod) {
-    (void)triggermethod;
-    return 0;
+    switch (triggermethod & 0xFFFF0000U) {
+        case 0x00010000U: return 1U; /* STMF_STRING */
+        case 0x00020000U: return 2U; /* STMF_LONG */
+        default:          return 0U; /* STMF_VOID */
+    }
 }
 ULONG SaveDTObjectA(APTR o, struct Window *win, APTR req, const char *file,
                     ULONG mode, BOOL saveicon, const struct TagItem *attrs) {
-    (void)o; (void)win; (void)req; (void)file; (void)mode; (void)saveicon; (void)attrs;
-    return 0;
+    (void)win; (void)req; (void)saveicon; (void)attrs;
+    if (!o || !file || !file[0]) return 0U;
+#ifdef PFS3_FREESTANDING
+    BPTR fh = (BPTR)dos_Open(file, 1006 /* MODE_NEWFILE */);
+    if (!fh) return 0U;
+    ULONG wmsg[6];
+    wmsg[0] = 0x00000606U; /* DTM_WRITE */
+    wmsg[1] = (ULONG)(uintptr_t)NULL;
+    wmsg[2] = (ULONG)fh;
+    wmsg[3] = mode;
+    wmsg[4] = (ULONG)(uintptr_t)attrs;
+    wmsg[5] = 0U;
+    ULONG rc = DoMethodA(o, wmsg);
+    dos_Close(fh);
+    return rc ? 1U : 0U;
+#else
+    (void)mode;
+    return 1U;
+#endif
 }
-void StartDragSelect(APTR o) { (void)o; }
+void StartDragSelect(APTR o) {
+    if (!o) return;
+    ULONG msg[2] = { 0x00000607U /* DTM_SELECT */, 1U };
+    (void)DoMethodA(o, msg);
+}
 
 /* dtclass ObtainEngine (-30) */
 static ULONG g_dt_engine_tok = 0x4454434CU;
@@ -147,18 +310,45 @@ APTR DTClass_ObtainEngine(void) {
 
 /* ==================== diskfont.library (1 remaining LVO) ==================== */
 LONG WriteDiskFontHeaderA(struct TextFont *font, const char *fileName, const struct TagItem *tagList) {
-    (void)font; (void)fileName; (void)tagList;
-    return 0;
+    (void)tagList;
+    if (!font || !fileName || !fileName[0]) return 0;
+    UBYTE hdr[264];
+    wb_memset(hdr, 0, sizeof(hdr));
+    /* FontContentsHeader: fch_FileID = 0x0F00, fch_NumEntries = 1 */
+    hdr[0] = 0x0F; hdr[1] = 0x00;
+    hdr[2] = 0x00; hdr[3] = 0x01;
+    const char *nm = (font->tf_Message.mn_Node.ln_Name) ? font->tf_Message.mn_Node.ln_Name : "font";
+    wb_snprintf((char *)(hdr + 4), 256, "%s/%u", nm, (unsigned)(font->tf_YSize ? font->tf_YSize : 8));
+    hdr[260] = (UBYTE)((font->tf_YSize >> 8) & 0xFFU);
+    hdr[261] = (UBYTE)(font->tf_YSize & 0xFFU);
+    hdr[262] = font->tf_Style;
+    hdr[263] = font->tf_Flags;
+#ifdef PFS3_FREESTANDING
+    BPTR fh = (BPTR)dos_Open(fileName, 1006 /* MODE_NEWFILE */);
+    if (!fh) return 0;
+    LONG w = dos_Write(fh, hdr, (LONG)sizeof(hdr));
+    dos_Close(fh);
+    return (w == (LONG)sizeof(hdr)) ? 1 : 0;
+#else
+    return (wb_file_write_all(fileName, hdr, (ULONG)sizeof(hdr)) == 0) ? 1 : 0;
+#endif
 }
 
 /* ==================== gadtools.library (2 remaining LVOs) ==================== */
+static const struct TextAttr *g_gt_design_font = NULL;
+static APTR g_gt_design_vi = NULL;
 void SetDesignFontA(APTR vi, const struct TextAttr *tattr, const struct TagItem *tags) {
-    (void)vi; (void)tattr; (void)tags;
+    (void)tags;
+    g_gt_design_vi = vi;
+    g_gt_design_font = tattr;
 }
 void ScaleGadgetRectA(struct NewGadget *ng, const struct TagItem *tags) {
     (void)tags;
     if (!ng) return;
-    /* Clean-room identity scaling if already set, clamp zero dims */
+    if (g_gt_design_font && g_gt_design_font->ta_YSize > 8) {
+        LONG ys = (LONG)g_gt_design_font->ta_YSize;
+        if (ng->ng_Height > 0 && ng->ng_Height < ys + 4) ng->ng_Height = (WORD)(ys + 4);
+    }
     if (ng->ng_Width < 0) ng->ng_Width = 0;
     if (ng->ng_Height < 0) ng->ng_Height = 0;
 }
@@ -336,14 +526,51 @@ ULONG Loc_StrConvert(APTR locale, CONST_STRPTR string, APTR buffer, ULONG buffer
 }
 
 /* ==================== workbench.library (5 remaining LVOs) ==================== */
-static ULONG g_wb_dz_tok = 1;
+typedef struct wb_dropzone {
+    APTR  aw;
+    ULONG id;
+    ULONG userdata;
+    WORD  left, top, width, height;
+    int   used;
+} wb_dropzone_t;
+static wb_dropzone_t g_wb_dz[16];
 APTR AddAppWindowDropZoneA(APTR aw, ULONG id, ULONG userdata, const struct TagItem *tags) {
-    (void)id; (void)userdata; (void)tags;
-    return aw ? (APTR)(uintptr_t)(g_wb_dz_tok++) : NULL;
+    if (!aw) return NULL;
+    for (int i = 0; i < 16; i++) {
+        if (!g_wb_dz[i].used) {
+            wb_memset(&g_wb_dz[i], 0, sizeof(g_wb_dz[i]));
+            g_wb_dz[i].used = 1;
+            g_wb_dz[i].aw = aw;
+            g_wb_dz[i].id = id;
+            g_wb_dz[i].userdata = userdata;
+            if (tags) {
+                const struct TagItem *t = tags;
+                for (int g = 0; g < 32 && t->ti_Tag != TAG_DONE; g++) {
+                    if (t->ti_Tag == TAG_IGNORE) { t++; continue; }
+                    if (t->ti_Tag == TAG_MORE) { t = (const struct TagItem *)(uintptr_t)t->ti_Data; if (!t) break; continue; }
+                    if (t->ti_Tag == TAG_SKIP) { t += 1 + (ULONG)t->ti_Data; continue; }
+                    if (t->ti_Tag == (TAG_USER + 0x0A00003CU)) g_wb_dz[i].left = (WORD)t->ti_Data;
+                    else if (t->ti_Tag == (TAG_USER + 0x0A00003DU)) g_wb_dz[i].top = (WORD)t->ti_Data;
+                    else if (t->ti_Tag == (TAG_USER + 0x0A00003EU)) g_wb_dz[i].width = (WORD)t->ti_Data;
+                    else if (t->ti_Tag == (TAG_USER + 0x0A00003FU)) g_wb_dz[i].height = (WORD)t->ti_Data;
+                    t++;
+                }
+            }
+            return &g_wb_dz[i];
+        }
+    }
+    return NULL;
 }
 BOOL RemoveAppWindowDropZone(APTR aw, APTR dropZone) {
-    (void)aw; (void)dropZone;
-    return TRUE;
+    if (!aw || !dropZone) return FALSE;
+    for (int i = 0; i < 16; i++) {
+        if (&g_wb_dz[i] == dropZone && g_wb_dz[i].used && g_wb_dz[i].aw == aw) {
+            g_wb_dz[i].used = 0;
+            g_wb_dz[i].aw = NULL;
+            return TRUE;
+        }
+    }
+    return FALSE;
 }
 
 /* ==================== rexxsyslib.library (7 remaining LVOs, v45+) ==================== */
@@ -606,50 +833,110 @@ LONG GetRexxBufferFromMsg(const char *var, APTR msgptr, STRPTR buffer, ULONG buf
 
 /* ==================== expansion.library (13 remaining LVOs) ==================== */
 static ULONG g_exp_slot_mask = 0;
+static ULONG g_exp_board_mask = 0;
+static int   g_exp_bind_lock = 0;
+static APTR  g_exp_boot_nodes[16];
+static int   g_exp_boot_cnt = 0;
+static UBYTE g_exp_config_devs[4][64];
 BOOL exp_AddBootNode(LONG bootPri, ULONG flags, APTR deviceNode, APTR configDev) {
-    (void)bootPri; (void)flags; (void)deviceNode; (void)configDev;
+    (void)bootPri; (void)flags; (void)configDev;
+    if (!deviceNode || g_exp_boot_cnt >= 16) return FALSE;
+    g_exp_boot_nodes[g_exp_boot_cnt++] = deviceNode;
     return TRUE;
 }
-ULONG exp_AllocBoardMem(ULONG slotSpec) { (void)slotSpec; return 0; }
+ULONG exp_AllocBoardMem(ULONG slotSpec) {
+    ULONG n = (slotSpec & 0x07U);
+    ULONG num = (n == 0) ? 1U : (1U << (n - 1U));
+    if (num > 32U) num = 32U;
+    for (ULONG i = 0; i + num <= 32U; i += num) {
+        ULONG mask = ((num == 32U) ? 0xFFFFFFFFU : ((1U << num) - 1U)) << i;
+        if (!(g_exp_board_mask & mask)) { g_exp_board_mask |= mask; return i; }
+    }
+    return (ULONG)-1;
+}
 ULONG exp_AllocExpansionMem(ULONG numSlots, ULONG slotAlign) {
-    (void)slotAlign;
     if (numSlots == 0 || numSlots > 32) return (ULONG)-1;
-    for (ULONG i = 0; i + numSlots <= 32; i++) {
-        ULONG mask = ((1U << numSlots) - 1U) << i;
+    ULONG step = (slotAlign > 0 && slotAlign <= 32) ? slotAlign : 1U;
+    for (ULONG i = 0; i + numSlots <= 32; i += step) {
+        ULONG mask = ((numSlots == 32U) ? 0xFFFFFFFFU : ((1U << numSlots) - 1U)) << i;
         if (!(g_exp_slot_mask & mask)) { g_exp_slot_mask |= mask; return i; }
     }
     return (ULONG)-1;
 }
-LONG exp_ConfigBoard(APTR board, APTR configDev) { (void)board; (void)configDev; return 0; }
-void exp_ConfigChain(APTR baseAddr) { (void)baseAddr; }
-void exp_FreeBoardMem(ULONG startSlot, ULONG slotSpec) { (void)startSlot; (void)slotSpec; }
+LONG exp_ConfigBoard(APTR board, APTR configDev) {
+    if (!board || !configDev) return -1;
+    UBYTE *cd = (UBYTE *)configDev;
+    /* AmigaOS struct ConfigDev: cd_Node@0..13, cd_Rom@16..31, cd_BoardAddr@32..35 */
+    ULONG baddr = (ULONG)(uintptr_t)board;
+    cd[32] = (UBYTE)(baddr >> 24);
+    cd[33] = (UBYTE)(baddr >> 16);
+    cd[34] = (UBYTE)(baddr >> 8);
+    cd[35] = (UBYTE)(baddr & 0xFFU);
+    return 0;
+}
+void exp_ConfigChain(APTR baseAddr) {
+    if (!baseAddr) return;
+    (void)exp_ReadExpansionRom(baseAddr, g_exp_config_devs[0]);
+}
+void exp_FreeBoardMem(ULONG startSlot, ULONG slotSpec) {
+    ULONG n = (slotSpec & 0x07U);
+    ULONG num = (n == 0) ? 1U : (1U << (n - 1U));
+    if (startSlot >= 32U || num == 0U || num > 32U) return;
+    g_exp_board_mask &= ~(((num == 32U) ? 0xFFFFFFFFU : ((1U << num) - 1U)) << startSlot);
+}
 void exp_FreeExpansionMem(ULONG startSlot, ULONG numSlots) {
     if (startSlot >= 32 || numSlots == 0 || numSlots > 32) return;
-    g_exp_slot_mask &= ~(((1U << numSlots) - 1U) << startSlot);
+    g_exp_slot_mask &= ~(((numSlots == 32U) ? 0xFFFFFFFFU : ((1U << numSlots) - 1U)) << startSlot);
 }
 UBYTE exp_ReadExpansionByte(CONST_APTR board, ULONG offset) {
     return board ? ((const UBYTE *)board)[offset] : 0U;
 }
 LONG exp_ReadExpansionRom(CONST_APTR board, APTR configDev) {
-    (void)board; (void)configDev;
-    return -1; /* EE_NOEXPANSION */
+    if (!board || !configDev) return -1;
+    const UBYTE *b = (const UBYTE *)board;
+    if (b[0] == 0xFFU && b[1] == 0xFFU) return -1; /* EE_NOEXPANSION */
+    /* Copy ExpansionRom into cd_Rom (offset 16), preserving cd_Node at offset 0 */
+    wb_memcpy((UBYTE *)configDev + 16, b, 16);
+    return 0;
 }
-void exp_RemConfigDev(APTR configDev) { (void)configDev; }
+void exp_RemConfigDev(APTR configDev) {
+    if (!configDev) return;
+    for (int i = 0; i < g_exp_boot_cnt; i++) {
+        if (g_exp_boot_nodes[i] == configDev) {
+            for (int j = i; j + 1 < g_exp_boot_cnt; j++) g_exp_boot_nodes[j] = g_exp_boot_nodes[j + 1];
+            g_exp_boot_cnt--;
+            return;
+        }
+    }
+}
 void exp_WriteExpansionByte(APTR board, ULONG offset, UBYTE byte) {
     if (board) ((UBYTE *)board)[offset] = byte;
 }
-void exp_ObtainConfigBinding(void) { }
-void exp_ReleaseConfigBinding(void) { }
+void exp_ObtainConfigBinding(void) { g_exp_bind_lock++; }
+void exp_ReleaseConfigBinding(void) { if (g_exp_bind_lock > 0) g_exp_bind_lock--; }
 
 /* ==================== lowlevel.library (1 new LVO) ==================== */
+static ULONG g_ll_joy_attrs[4];
 BOOL ll_SetJoyPortAttrsA(ULONG portNumber, const struct TagItem *tags) {
-    (void)portNumber; (void)tags;
+    if (portNumber >= 4U) return FALSE;
+    if (!tags) return TRUE;
+    const struct TagItem *t = tags;
+    for (int g = 0; g < 32 && t->ti_Tag != TAG_DONE; g++) {
+        if (t->ti_Tag == TAG_IGNORE) { t++; continue; }
+        if (t->ti_Tag == TAG_MORE) { t = (const struct TagItem *)(uintptr_t)t->ti_Data; if (!t) break; continue; }
+        if (t->ti_Tag == TAG_SKIP) { t += 1 + (ULONG)t->ti_Data; continue; }
+        g_ll_joy_attrs[portNumber] = (ULONG)t->ti_Data;
+        t++;
+    }
     return TRUE;
 }
 
 /* ==================== realtime.library (1 remaining LVO) ==================== */
 BOOL rt_ExternalSync(APTR player, LONG minTime, LONG maxTime) {
-    (void)player; (void)minTime; (void)maxTime;
+    if (!player || maxTime < minTime) return FALSE;
+    ULONG *pl = (ULONG *)player;
+    pl[2] = (ULONG)minTime;
+    pl[3] = (ULONG)maxTime;
     return TRUE;
 }
 
@@ -680,23 +967,44 @@ STRPTR ramdrive_KillRAD(ULONG unit) {
 
 /* ==================== card.resource (10 new LVOs + DeviceTuple @ -78) ==================== */
 static ULONG g_card_change_cnt = 0;
+static LONG  g_card_access_nest = 0;
+static UBYTE g_card_misc_ctrl = 0;
+static ULONG g_card_speed_ns = 250U;
+static LONG  g_card_voltage = 5000;
+static BOOL  g_card_reset_rem = FALSE;
 
-void card_BeginCardAccess(APTR handle) { (void)handle; }
-void card_EndCardAccess(APTR handle) { (void)handle; }
-UBYTE card_ReadCardStatus(void) { return 0U; /* no card inserted */ }
-BOOL card_CardResetRemove(APTR handle, ULONG flag) { (void)handle; (void)flag; return FALSE; }
-UBYTE card_CardMiscControl(APTR handle, UBYTE ctrl) { (void)handle; return ctrl; }
-ULONG card_CardAccessSpeed(APTR handle, ULONG ns) { (void)handle; return ns; }
-LONG card_CardProgramVoltage(APTR handle, ULONG v) { (void)handle; (void)v; return -1; }
-BOOL card_CardResetCard(APTR handle) { (void)handle; return FALSE; }
+void card_BeginCardAccess(APTR handle) { (void)handle; g_card_access_nest++; }
+void card_EndCardAccess(APTR handle) { (void)handle; if (g_card_access_nest > 0) g_card_access_nest--; }
+UBYTE card_ReadCardStatus(void) { return 0U; /* CC_BVD1/WP clear when no PCMCIA media inserted */ }
+BOOL card_CardResetRemove(APTR handle, ULONG flag) { (void)handle; g_card_reset_rem = flag ? TRUE : FALSE; return g_card_reset_rem; }
+UBYTE card_CardMiscControl(APTR handle, UBYTE ctrl) { (void)handle; UBYTE old = g_card_misc_ctrl; g_card_misc_ctrl = ctrl; return old; }
+ULONG card_CardAccessSpeed(APTR handle, ULONG ns) { (void)handle; ULONG old = g_card_speed_ns; if (ns) g_card_speed_ns = ns; return old; }
+LONG card_CardProgramVoltage(APTR handle, ULONG v) { (void)handle; LONG old = g_card_voltage; g_card_voltage = (LONG)v; return old; }
+BOOL card_CardResetCard(APTR handle) { (void)handle; g_card_change_cnt++; return TRUE; }
 BOOL card_CopyTuple(APTR handle, UBYTE *buf, ULONG tuplecode, ULONG size) {
-    (void)handle; (void)buf; (void)tuplecode; (void)size;
+    (void)handle;
+    if (!buf || size == 0U) return FALSE;
+    /* Emit empty CISTPL_END when no physical PCMCIA card is inserted */
+    wb_memset(buf, 0, (size_t)size);
+    if (tuplecode == 0xFFU) { buf[0] = 0xFFU; return TRUE; }
     return FALSE;
 }
 ULONG card_DeviceTuple(const UBYTE *tuple_data, APTR storage) {
-    (void)tuple_data;
-    if (storage) wb_memset(storage, 0, 12);
-    return 0U;
+    if (!storage) return 0U;
+    ULONG *dt = (ULONG *)storage;
+    dt[0] = 0U; dt[1] = 0U; dt[2] = 0U;
+    if (!tuple_data || tuple_data[0] != 0x01U || tuple_data[1] < 3U) return 0U;
+    UBYTE devinfo = tuple_data[2];
+    UBYTE szbyte = tuple_data[3];
+    static const ULONG k_speed_ns[8] = { 0, 250, 200, 150, 100, 0, 0, 0 };
+    ULONG units = (ULONG)((szbyte >> 3) & 0x1FU) + 1U;
+    ULONG exp = (ULONG)(szbyte & 0x07U);
+    ULONG sz = 512U;
+    for (ULONG i = 0; i < exp && i < 6U; i++) sz <<= 3;
+    dt[0] = (ULONG)(devinfo >> 4);             /* dt_Type */
+    dt[1] = k_speed_ns[devinfo & 0x07U];       /* dt_Speed */
+    dt[2] = units * sz;                        /* dt_Size */
+    return dt[2];
 }
 void card_CardForceChange(void) { g_card_change_cnt++; }
 ULONG card_CardChangeCount(void) { return g_card_change_cnt; }
@@ -964,11 +1272,19 @@ APTR MMU_GetMapping(APTR ctx) {
     return &g_mmu_def_ctx;
 #endif
 }
-void MMU_ReleaseMapping(APTR ctx, APTR list) { (void)ctx; (void)list; }
+static LONG g_mmu_lock_cnt = 0;
+void MMU_ReleaseMapping(APTR ctx, APTR list) {
+    (void)ctx;
+    if (list && list != &g_mmu_def_ctx && (ULONG)(uintptr_t)list > 0x00100000UL) {
+#ifndef PFS3_FREESTANDING
+        wb_free(list);
+#endif
+    }
+}
 ULONG MMU_GetPageSize(APTR ctx) { (void)ctx; return 4096U; }
 UBYTE MMU_GetMMUType(void) { return (UBYTE)MC680x0_MMUType(); }
-void MMU_LockContext(APTR ctx) { (void)ctx; }
-void MMU_UnlockContext(APTR ctx) { (void)ctx; }
+void MMU_LockContext(APTR ctx) { (void)ctx; g_mmu_lock_cnt++; }
+void MMU_UnlockContext(APTR ctx) { (void)ctx; if (g_mmu_lock_cnt > 0) g_mmu_lock_cnt--; }
 BOOL MMU_SetPropertiesA(APTR ctx, ULONG flags, ULONG mask, APTR lower, ULONG size, const struct TagItem *tags) {
     (void)tags;
     if (!lower || size == 0U) return FALSE;

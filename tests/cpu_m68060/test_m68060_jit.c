@@ -1402,6 +1402,238 @@ static void test_python_jit_enhancements(void) {
     }
 }
 
+/* 18. Stage 4C opcodes: DIVU.W/DIVS.W, CMPM, mem shifts, bitfields, FMOVECR, FScc, dead-CCR bailout, IBTC bench */
+static void test_stage4c_opcodes_and_ibtc(void) {
+    /* A. DIVU.W / DIVS.W (normal, negative, overflow preserving Dn & X, div-by-zero bailout, (A0)+) */
+    setup_pair(0x1000, 0x00010000);
+    g_ci.sr = g_cj.sr = (uint16_t)(M68K_SR_S | M68K_SR_X);
+    g_ci.d[0] = g_cj.d[0] = 100U;
+    g_ci.d[1] = g_cj.d[1] = (uint32_t)-100;
+    g_ci.d[2] = g_cj.d[2] = 0x00200000U; /* DIVU.W by 2 overflows! */
+    g_ci.d[3] = g_cj.d[3] = 0x80000000U; /* DIVS.W by -1 overflows! */
+    g_ci.d[4] = g_cj.d[4] = 0x00010000U; /* DIVS.W by 1 overflows (>32767)! */
+    g_ci.d[5] = g_cj.d[5] = 42U;
+    g_ci.a[0] = g_cj.a[0] = 0x00014000U;
+    w16(g_ram_i, 0x14000, 7U);
+    w16(g_ram_i, 0x14002, 0U); /* div by zero */
+    w32(g_ram_i, 5 * 4, 0x00001800U);
+    {
+        asm_t a = { g_ram_i, 0x1000 };
+        ew16(&a, 0x80D8);                   /* DIVU.W (A0)+, D0 -> q=14, r=2, A0+=2 */
+        ew16(&a, 0x83FC); ew16(&a, 7U);     /* DIVS.W #7, D1 -> q=-14, r=-2 */
+        ew16(&a, 0x84FC); ew16(&a, 2U);     /* DIVU.W #2, D2 -> V=1, D2 unchanged! */
+        ew16(&a, 0x40C6);                   /* MOVE.W SR, D6 */
+        ew16(&a, 0x87FC); ew16(&a, 0xFFFF); /* DIVS.W #-1, D3 -> V=1, D3 unchanged! */
+        ew16(&a, 0x89FC); ew16(&a, 1U);     /* DIVS.W #1, D4 -> V=1, D4 unchanged! */
+        ew16(&a, 0x40C7);                   /* MOVE.W SR, D7 */
+        ew16(&a, 0x8AD8);                   /* DIVU.W (A0)+, D5 -> div by zero vector 5, A0 unchanged! */
+        a.p = 0x1800;
+        ew16(&a, 0x4E72); ew16(&a, 0x2700);
+    }
+    sync_ram();
+    run_pair(60);
+    assert_equiv("test_4c_divw");
+    CHECK(g_cj.d[0] == ((2U << 16) | 14U) && g_cj.d[1] == ((((uint32_t)(uint16_t)-2) << 16) | (uint16_t)-14),
+          "DIVU.W/DIVS.W pack rem:quot accurately");
+    CHECK(g_cj.d[2] == 0x00200000U && (g_cj.d[6] & (M68K_SR_V | M68K_SR_X | M68K_SR_N | M68K_SR_Z | M68K_SR_C)) == (M68K_SR_V | M68K_SR_X),
+          "DIVU.W overflow preserves Dn/X and sets V=1");
+    CHECK(g_cj.d[3] == 0x80000000U && g_cj.d[4] == 0x00010000U && (g_cj.d[7] & (M68K_SR_V | M68K_SR_X)) == (M68K_SR_V | M68K_SR_X),
+          "DIVS.W overflow preserves Dn/X and sets V=1");
+
+    /* B. CMPM (.B/.W/.L, reg==rhi, A7 byte step=2) */
+    setup_pair(0x1000, 0x00010000);
+    g_ci.a[0] = g_cj.a[0] = 0x00014100U;
+    g_ci.a[1] = g_cj.a[1] = 0x00014110U;
+    g_ci.a[2] = g_cj.a[2] = 0x00014120U;
+    w32(g_ram_i, 0x14100, 0x12345678U);
+    w32(g_ram_i, 0x14110, 0x12345679U);
+    w32(g_ram_i, 0x14120, 0x00000011U);
+    w32(g_ram_i, 0x14124, 0x00000011U);
+    w32(g_ram_i, 0x10000, 0xAA00BB00U);
+    {
+        asm_t a = { g_ram_i, 0x1000 };
+        ew16(&a, 0xB308); /* CMPM.B (A0)+, (A1)+ */
+        ew16(&a, 0x40C0); /* MOVE.W SR, D0 */
+        ew16(&a, 0xB348); /* CMPM.W (A0)+, (A1)+ */
+        ew16(&a, 0x40C1); /* MOVE.W SR, D1 */
+        ew16(&a, 0xB58A); /* CMPM.L (A2)+, (A2)+ (reg==rhi!) */
+        ew16(&a, 0x40C2); /* MOVE.W SR, D2 */
+        ew16(&a, 0xBF0F); /* CMPM.B (A7)+, (A7)+ (A7 byte step=2!) */
+        ew16(&a, 0x4E72); ew16(&a, 0x2700);
+    }
+    sync_ram();
+    run_pair(40);
+    assert_equiv("test_4c_cmpm");
+    CHECK(g_cj.a[7] == 0x00010004U && (g_cj.d[2] & M68K_SR_Z) != 0, "CMPM reg==rhi and A7 byte step=2 match");
+
+    /* C. Memory word shifts/rotates (ASL/ASR/LSL/LSR/ROL/ROR (A0)) */
+    setup_pair(0x1000, 0x00010000);
+    g_ci.sr = g_cj.sr = (uint16_t)(M68K_SR_S | M68K_SR_X);
+    g_ci.a[0] = g_cj.a[0] = 0x00014200U;
+    w16(g_ram_i, 0x14200, 0xC001U);
+    {
+        asm_t a = { g_ram_i, 0x1000 };
+        ew16(&a, 0xE1D0); /* ASL.W (A0) -> 0x8002, C=X=1, V=0 */
+        ew16(&a, 0x40C0);
+        ew16(&a, 0xE1D0); /* ASL.W (A0) -> 0x0004, C=X=1, V=1! */
+        ew16(&a, 0x40C1);
+        ew16(&a, 0xE2D0); /* LSR.W (A0) */
+        ew16(&a, 0xE3D0); /* LSL.W (A0) */
+        ew16(&a, 0xE0D0); /* ASR.W (A0) */
+        ew16(&a, 0xE7D0); /* ROL.W (A0) */
+        ew16(&a, 0x40C2);
+        ew16(&a, 0xE6D0); /* ROR.W (A0) */
+        ew16(&a, 0x40C3);
+        ew16(&a, 0x4E72); ew16(&a, 0x2700);
+    }
+    sync_ram();
+    run_pair(60);
+    assert_equiv("test_4c_mem_shifts");
+    CHECK((g_cj.d[1] & M68K_SR_V) != 0 && (g_cj.d[1] & M68K_SR_X) != 0, "ASL.W mem sets V=1 and X=1");
+
+    /* D. Bitfields on Dn: BFTST/BFCHG/BFCLR/BFSET/BFINS */
+    setup_pair(0x1000, 0x00010000);
+    g_ci.sr = g_cj.sr = (uint16_t)(M68K_SR_S | M68K_SR_X);
+    g_ci.d[0] = g_cj.d[0] = 0x12345678U;
+    g_ci.d[1] = g_cj.d[1] = 0x000000ABU;
+    {
+        asm_t a = { g_ram_i, 0x1000 };
+        ew16(&a, 0xE8C0); ew16(&a, (8 << 6) | 8);            /* BFTST D0{8:8} (0x34) */
+        ew16(&a, 0x40C2);
+        ew16(&a, 0xEAC0); ew16(&a, (4 << 6) | 8);            /* BFCHG D0{4:8} */
+        ew16(&a, 0x40C3);
+        ew16(&a, 0xECC0); ew16(&a, (16 << 6) | 8);           /* BFCLR D0{16:8} */
+        ew16(&a, 0xEEC0); ew16(&a, (24 << 6) | 4);           /* BFSET D0{24:4} */
+        ew16(&a, 0xEFC0); ew16(&a, (1 << 12) | (0 << 6) | 8);/* BFINS D1, D0{0:8} (0xAB -> N=1) */
+        ew16(&a, 0x40C4);
+        ew16(&a, 0x4E72); ew16(&a, 0x2700);
+    }
+    sync_ram();
+    run_pair(60);
+    assert_equiv("test_4c_bitfields");
+    CHECK((g_cj.d[0] >> 24) == 0xABU && (g_cj.d[4] & (M68K_SR_N | M68K_SR_X)) == (M68K_SR_N | M68K_SR_X),
+          "BFINS inserts field and sets N=1 preserving X");
+
+    /* E. FMOVECR & FScc (Dn and mem) */
+    setup_pair(0x1000, 0x00010000);
+    g_ci.a[0] = g_cj.a[0] = 0x00014300U;
+    g_ci.d[0] = g_cj.d[0] = 0xAABBCC00U;
+    g_ci.d[1] = g_cj.d[1] = 0x11223344U;
+    {
+        asm_t a = { g_ram_i, 0x1000 };
+        ew16(&a, 0xF200); ew16(&a, 0x5C00); /* FMOVECR #0x00 (PI), FP0 */
+        ew16(&a, 0xF240); ew16(&a, 0x0002); /* FSOGT D0 -> 0xFF */
+        ew16(&a, 0xF200); ew16(&a, 0x5C8F); /* FMOVECR #0x0F (0.0), FP1 */
+        ew16(&a, 0xF250); ew16(&a, 0x0001); /* FSEQ (A0) -> 0xFF */
+        ew16(&a, 0xF200); ew16(&a, 0x5D32); /* FMOVECR #0x32 (1.0), FP2 */
+        ew16(&a, 0xF241); ew16(&a, 0x0008); /* FSUN D1 -> 0x00 */
+        ew16(&a, 0xF200); ew16(&a, 0x5DB4); /* FMOVECR #0x34 (100.0), FP3 */
+        ew16(&a, 0x4E72); ew16(&a, 0x2700);
+    }
+    sync_ram();
+    run_pair(60);
+    assert_equiv_fp("test_4c_fmovecr_fscc", true);
+    CHECK((g_cj.d[0] & 0xFFU) == 0xFFU && g_ram_j[0x14300] == 0xFFU && (g_cj.d[1] & 0xFFU) == 0x00U,
+          "FScc sets Dn and memory bytes matching FPSR CC");
+
+    /* F. Dead-CCR-before-bailout exactness: ADD.L D1,D0 before faulting MOVE.L (A0),D2 MUST preserve SR! */
+    setup_pair(0x1000, 0x00010000);
+    w32(g_ram_i, 0x20000, 0x21000 | 3);
+    w32(g_ram_i, 0x21000, 0x22000 | 3);
+    for (uint32_t p = 0; p < 32; p++) w32(g_ram_i, 0x22000 + p * 4, (p << 12) | 1);
+    /* Explicitly unmap page $5000 -> access fault! */
+    w32(g_ram_i, 0x22000 + 5 * 4, 0U);
+    w32(g_ram_i, 0x0008, 0x00003000U);
+    {
+        asm_t fh = { g_ram_i, 0x3000 };
+        ew16(&fh, 0x40C5);                   /* MOVE.W SR, D5 */
+        ew16(&fh, 0x4E72); ew16(&fh, 0x2700);
+        asm_t a = { g_ram_i, 0x1000 };
+        ew16(&a, 0x203C); ew32(&a, 0x00020000U);
+        ew16(&a, 0x4E7B); ew16(&a, 0x0806);
+        ew16(&a, 0x4E7B); ew16(&a, 0x0807);
+        ew16(&a, 0x203C); ew32(&a, 0x00008000U);
+        ew16(&a, 0x4E7B); ew16(&a, 0x0003);
+        ew16(&a, 0x7000);                    /* MOVEQ #0, D0 */
+        ew16(&a, 0x223C); ew32(&a, 0xFFFFFFFFU);
+        ew16(&a, 0x41F8); ew16(&a, 0x5000);  /* LEA $5000, A0 */
+        ew16(&a, 0xD081);                    /* ADD.L D1, D0 -> N=1 (MUST survive bailout!) */
+        ew16(&a, 0x2410);                    /* MOVE.L (A0), D2 -> FAULT! (would overwrite CCR if it succeeded) */
+        ew16(&a, 0x7001);                    /* MOVEQ #1, D0 */
+        ew16(&a, 0x4E72); ew16(&a, 0x2700);
+    }
+    sync_ram();
+    run_pair(100);
+    assert_equiv("test_4c_dead_ccr_bailout");
+    CHECK((g_cj.d[5] & M68K_SR_N) != 0 && g_cj.d[0] == 0xFFFFFFFFU,
+          "Dead-CCR barrier preserves pre-fault N=1 and D0 across bailout");
+
+    /* G. IBTC indirect call/return benchmark: 200k calls via JSR (A0) + RTS */
+    setup_pair(0x1000, 0x00010000);
+    {
+        asm_t a = { g_ram_i, 0x1000 };
+        uint32_t callee = 0x1200;
+        ew16(&a, 0x41F9); ew32(&a, callee);  /* LEA callee, A0 */
+        ew16(&a, 0x2E3C); ew32(&a, 200000U); /* D7 = 200,000 */
+        ew16(&a, 0x7000);                    /* D0 = 0 */
+        uint32_t loop = a.p;
+        ew16(&a, 0x4E90);                    /* JSR (A0) */
+        ew16(&a, 0x5387);                    /* SUBQ.L #1, D7 */
+        ew16(&a, 0x6600); ew16(&a, (uint16_t)(int16_t)(loop - a.p)); /* BNE.W loop */
+        ew16(&a, 0x4E72); ew16(&a, 0x2700);
+        a.p = callee;
+        ew16(&a, 0x5280);                    /* ADDQ.L #1, D0 */
+        ew16(&a, 0x4E75);                    /* RTS */
+    }
+    sync_ram();
+    double t0 = mono_sec();
+    m68060_run(&g_ci, 5000000ULL);
+    double ti = mono_sec() - t0;
+    double t1 = mono_sec();
+    m68060_run(&g_cj, 5000000ULL);
+    double tj = mono_sec() - t1;
+    assert_equiv("test_4c_ibtc_call_bench");
+    m68k_jit_stats_t js;
+    m68060_jit_get_stats(&g_cj, &js);
+    double sp = (tj > 1e-6) ? (ti / tj) : 999.0;
+    printf("[68060-JIT IBTC Bench] 200k calls (%llu insns): interp=%.4fs jit=%.4fs speedup=%.2fx hits=%llu\n",
+           (unsigned long long)g_cj.insns, ti, tj, sp, (unsigned long long)js.jit_hits);
+    CHECK(g_cj.d[0] == 200000U, "IBTC call/return loop computed D0 == 200000");
+}
+
+static void test_cmpa_an_am(void) {
+    static const struct { uint32_t a0, a1; } cases[] = {
+        { 0xDEADBEEFU, 0xCAFEBABEU },
+        { 0xCAFEBABEU, 0xCAFEBABEU },
+        { 0x00008000U, 0xFFFF8000U },
+        { 0x7FFFFFFFU, 0x80000000U },
+        { 0x00000000U, 0x0000FFFFU },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        setup_pair(0x1000, 0x00010000);
+        g_ci.a[0] = g_cj.a[0] = cases[i].a0;
+        g_ci.a[1] = g_cj.a[1] = cases[i].a1;
+        {
+            asm_t a = { g_ram_i, 0x1000 };
+            ew16(&a, 0xB3C8); /* CMPA.L A0, A1 (opm=7, mode=1) */
+            ew16(&a, 0x40C0); /* MOVE.W SR, D0 */
+            ew16(&a, 0xB2C8); /* CMPA.W A0, A1 (opm=3, mode=1) */
+            ew16(&a, 0x40C1); /* MOVE.W SR, D1 */
+            ew16(&a, 0x4E72); ew16(&a, 0x2700);
+        }
+        sync_ram();
+        m68k_jit_stats_t b, af;
+        m68060_jit_get_stats(&g_cj, &b);
+        run_pair(40);
+        m68060_jit_get_stats(&g_cj, &af);
+        assert_equiv("test_cmpa_an_am");
+        CHECK(g_cj.a[0] == cases[i].a0 && g_cj.a[1] == cases[i].a1,
+              "CMPA.L/W An,Am preserves both address registers without dereferencing");
+        CHECK(af.jit_hits > b.jit_hits,
+              "CMPA.L/W An,Am executed through JIT");
+    }
+}
+
 int main(void) {
     test_alu_ccr();
     test_moves_eas();
@@ -1420,6 +1652,8 @@ int main(void) {
     test_x87_fpu_equiv();
     test_wave3_jit_opcodes();
     test_python_jit_enhancements();
+    test_stage4c_opcodes_and_ibtc();
+    test_cmpa_an_am();
     test_benchmark();
     test_chained_fpu_benchmark();
     m68060_jit_destroy(&g_cj);

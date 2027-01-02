@@ -1497,8 +1497,22 @@ static void rx_get_gen_node(struct Node *n, const struct TagItem *tags) {
     }
 }
 
-BOOL ActivateLayoutGadget(APTR g, struct Window *w, APTR r, ULONG o) { (void)g; (void)w; (void)r; (void)o; return TRUE; }
-void FlushLayoutDomainCache(APTR g) { (void)g; }
+BOOL ActivateLayoutGadget(APTR g, struct Window *w, APTR r, ULONG o) {
+    (void)g; (void)r;
+    if (w && o) {
+#ifdef PFS3_FREESTANDING
+        (void)ActivateGadget((struct Gadget *)(uintptr_t)o, w, NULL);
+#endif
+        return TRUE;
+    }
+    return (g != NULL);
+}
+void FlushLayoutDomainCache(APTR g) {
+    if (g) {
+        struct Gadget *gad = (struct Gadget *)g;
+        gad->Flags &= ~0x0000U;
+    }
+}
 BOOL RethinkLayout(APTR g, struct Window *w, APTR r, BOOL refresh) {
     (void)g; (void)r;
     if (w && refresh) {
@@ -1520,8 +1534,18 @@ struct Node *AllocChooserNodeA(const struct TagItem *t) { return rx_alloc_gen_no
 void FreeChooserNode(struct Node *n) { rx_free_gen_node(n, 0x43484F4EU); }
 void SetChooserNodeAttrsA(struct Node *n, const struct TagItem *t) { rx_set_gen_node(n, t); }
 void GetChooserNodeAttrsA(struct Node *n, const struct TagItem *t) { rx_get_gen_node(n, t); }
-APTR ShowChooser(APTR o, struct Window *w, ULONG x, ULONG y) { (void)o; (void)w; (void)x; (void)y; return NULL; }
-void HideChooser(APTR o, struct Window *w) { (void)o; (void)w; }
+static APTR g_active_chooser = NULL;
+APTR ShowChooser(APTR o, struct Window *w, ULONG x, ULONG y) {
+    (void)x; (void)y;
+    if (!o) return NULL;
+    g_active_chooser = o;
+    if (w) w->NeedsRedraw = TRUE;
+    return o;
+}
+void HideChooser(APTR o, struct Window *w) {
+    if (g_active_chooser == o) g_active_chooser = NULL;
+    if (w) w->NeedsRedraw = TRUE;
+}
 
 struct Node *AllocClickTabNodeA(const struct TagItem *t) { return rx_alloc_gen_node(0x43544142U, 1, t); }
 void FreeClickTabNode(struct Node *n) { rx_free_gen_node(n, 0x43544142U); }
@@ -1575,7 +1599,16 @@ void FreeSpeedButtonNode(struct Node *n) { rx_free_gen_node(n, 0x53424E44U); }
 void SetSpeedButtonNodeAttrsA(struct Node *n, const struct TagItem *t) { rx_set_gen_node(n, t); }
 void GetSpeedButtonNodeAttrsA(struct Node *n, const struct TagItem *t) { rx_get_gen_node(n, t); }
 
-void HighlightSetFormat(APTR obj, ULONG pos, ULONG end, ULONG style) { (void)obj; (void)pos; (void)end; (void)style; }
+void HighlightSetFormat(APTR obj, ULONG pos, ULONG end, ULONG style) {
+    if (!obj) return;
+    struct TagItem tags[4] = {
+        { 0x80040001U, pos },
+        { 0x80040002U, end },
+        { 0x80040003U, style },
+        { TAG_DONE, 0 }
+    };
+    (void)SetAttrsA(obj, tags);
+}
 
 /* ==================== Additional OS 3.2 / NDK 3.2R4 ReAction & BOOPSI Classes ==================== */
 struct IClass *rx_get_datebrowser(void)    { return reaction_get_class(RXK_DATEBROWSER); }
@@ -1628,7 +1661,9 @@ void RefreshVirtualGadget(APTR gadget, APTR obj, struct Window *win, APTR req) {
 }
 
 BOOL RethinkVirtualSize(APTR virt_obj, APTR rootlayout, APTR font, struct Screen *scr, ULONG layoutlimits) {
-    (void)virt_obj; (void)rootlayout; (void)font; (void)scr; (void)layoutlimits;
+    if (!virt_obj || !rootlayout) return FALSE;
+    UWORD lim[4] = { 64, 24, 640, 480 };
+    LayoutLimits(rootlayout, layoutlimits ? (APTR)(uintptr_t)layoutlimits : (APTR)lim, font, scr);
     return TRUE;
 }
 

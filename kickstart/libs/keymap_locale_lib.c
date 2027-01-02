@@ -442,6 +442,13 @@ struct Locale *OpenLocale(const char *name) {
             wb_strcpy(loc->_loc_buf_date, "%d/%m/%Y");
         }
     }
+    /* Per AmigaOS NDK specification, OpenLocale()->loc_LanguageName ends with ".language" */
+    if (!wb_strchr(loc->_loc_buf_lang, '.')) {
+        size_t ll = wb_strlen(loc->_loc_buf_lang);
+        if (ll + 9 < sizeof(loc->_loc_buf_lang)) {
+            wb_strcpy(loc->_loc_buf_lang + ll, ".language");
+        }
+    }
     return loc;
 }
 
@@ -522,10 +529,17 @@ LONG Loc_StrnCmp(const struct Locale *loc, const char *s1, const char *s2, LONG 
 
 static int loc_lang_index(const struct Locale *loc) {
     const char *ln = (loc && loc->loc_LanguageName && loc->loc_LanguageName[0]) ? loc->loc_LanguageName : "english";
-    if (wb_stricmp(ln, "deutsch") == 0 || wb_stricmp(ln, "german") == 0) return 1;
-    if (wb_stricmp(ln, "francais") == 0 || wb_stricmp(ln, "french") == 0) return 2;
-    if (wb_stricmp(ln, "espanol") == 0 || wb_stricmp(ln, "spanish") == 0) return 3;
-    if (wb_stricmp(ln, "italiano") == 0 || wb_stricmp(ln, "italian") == 0) return 4;
+    char base[32];
+    size_t i = 0;
+    while (ln[i] && ln[i] != '.' && i + 1 < sizeof(base)) {
+        base[i] = ln[i];
+        i++;
+    }
+    base[i] = '\0';
+    if (wb_stricmp(base, "deutsch") == 0 || wb_stricmp(base, "german") == 0) return 1;
+    if (wb_stricmp(base, "francais") == 0 || wb_stricmp(base, "french") == 0) return 2;
+    if (wb_stricmp(base, "espanol") == 0 || wb_stricmp(base, "spanish") == 0) return 3;
+    if (wb_stricmp(base, "italiano") == 0 || wb_stricmp(base, "italian") == 0) return 4;
     return 0;
 }
 
@@ -702,13 +716,31 @@ APTR loc_parse_catalog_mem(const UBYTE *buf, ULONG len) {
 }
 
 APTR OpenCatalogA(const struct Locale *loc, const char *name, const struct TagItem *tags) {
-    (void)tags;
     if (!name || !name[0]) return NULL;
     const char *lang = (loc && loc->loc_LanguageName && loc->loc_LanguageName[0]) ? loc->loc_LanguageName : "english";
+    const char *builtin = "english";
+    if (tags) {
+        const struct TagItem *t = tags;
+        for (int guard = 0; guard < 64 && t->ti_Tag != TAG_DONE; guard++) {
+            if (t->ti_Tag == TAG_IGNORE) { t++; continue; }
+            if (t->ti_Tag == TAG_MORE) { t = (const struct TagItem *)(uintptr_t)t->ti_Data; if (!t) break; continue; }
+            if (t->ti_Tag == TAG_SKIP) { t += 1 + (ULONG)t->ti_Data; continue; }
+            if (t->ti_Tag == (TAG_USER + 0x9001U) && t->ti_Data) builtin = (const char *)(uintptr_t)t->ti_Data; /* OC_BuiltInLanguage */
+            else if (t->ti_Tag == (TAG_USER + 0x9003U) && t->ti_Data) lang = (const char *)(uintptr_t)t->ti_Data; /* OC_Language */
+            t++;
+        }
+    }
+    char lbase[32];
+    size_t li = 0;
+    while (lang[li] && lang[li] != '.' && li + 1 < sizeof(lbase)) { lbase[li] = lang[li]; li++; }
+    lbase[li] = '\0';
+    if (wb_stricmp(lbase, builtin) == 0) {
+        /* Still allow disk catalog override if present */
+    }
     char probes[3][160];
-    wb_snprintf(probes[0], sizeof(probes[0]), "LOCALE:Catalogs/%s/%s", lang, name);
-    wb_snprintf(probes[1], sizeof(probes[1]), "PROGDIR:Catalogs/%s/%s", lang, name);
-    wb_snprintf(probes[2], sizeof(probes[2]), "SYS:Locale/Catalogs/%s/%s", lang, name);
+    wb_snprintf(probes[0], sizeof(probes[0]), "LOCALE:Catalogs/%s/%s", lbase, name);
+    wb_snprintf(probes[1], sizeof(probes[1]), "PROGDIR:Catalogs/%s/%s", lbase, name);
+    wb_snprintf(probes[2], sizeof(probes[2]), "SYS:Locale/Catalogs/%s/%s", lbase, name);
     for (int i = 0; i < 3; i++) {
         UBYTE *buf = NULL; ULONG len = 0;
         if (wb_file_read_all(probes[i], &buf, &len) == 0 && buf) {

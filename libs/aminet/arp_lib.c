@@ -131,8 +131,22 @@ ULONG c_ARP_EscapeString(STRPTR s) {
     return (ULONG)(w - s);
 }
 
-LONG c_ARP_CheckAbort(APTR func) { (void)func; return 0; }
-LONG c_ARP_CheckBreak(LONG mask, APTR func) { (void)mask; (void)func; return 0; }
+LONG c_ARP_CheckAbort(APTR func) {
+    (void)func;
+    if (!g_sysbase) return 0;
+    am_regs_t r; memset(&r, 0, sizeof(r));
+    r.d[0] = 0; r.d[1] = 0x1000U; /* SIGBREAKF_CTRL_C */
+    ULONG sigs = __amiga_lvo_call(g_sysbase, -306 /* SetSignal */, &r);
+    return (sigs & 0x1000U) ? 1 : 0;
+}
+LONG c_ARP_CheckBreak(LONG mask, APTR func) {
+    (void)func;
+    if (!g_sysbase || !mask) return 0;
+    am_regs_t r; memset(&r, 0, sizeof(r));
+    r.d[0] = 0; r.d[1] = (ULONG)mask;
+    ULONG sigs = __amiga_lvo_call(g_sysbase, -306 /* SetSignal */, &r);
+    return (LONG)(sigs & (ULONG)mask);
+}
 
 STRPTR c_ARP_Getenv(CONST_STRPTR var, STRPTR buf, LONG len) {
     if (!g_dos || !var || !buf || len <= 0) return NULL;

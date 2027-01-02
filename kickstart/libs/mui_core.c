@@ -459,8 +459,20 @@ void MUI_ReleasePen(struct MUI_RenderInfo *mri, LONG pen) {
     (void)mri; (void)pen;
 }
 
-void MUI_RequestIDCMP(APTR obj, ULONG flags) { (void)obj; (void)flags; }
-void MUI_RejectIDCMP(APTR obj, ULONG flags)  { (void)obj; (void)flags; }
+void MUI_RequestIDCMP(APTR obj, ULONG flags) {
+    if (!boopsi_is_object(obj) || !flags) return;
+    struct MUI_AreaData *ad = mui_ad(obj);
+    if (ad && ad->mad_RenderInfo && ad->mad_RenderInfo->mri_Window) {
+        ad->mad_RenderInfo->mri_Window->IDCMPFlags |= flags;
+    }
+}
+void MUI_RejectIDCMP(APTR obj, ULONG flags) {
+    if (!boopsi_is_object(obj) || !flags) return;
+    struct MUI_AreaData *ad = mui_ad(obj);
+    if (ad && ad->mad_RenderInfo && ad->mad_RenderInfo->mri_Window) {
+        ad->mad_RenderInfo->mri_Window->IDCMPFlags &= ~flags;
+    }
+}
 
 void MUI_Redraw(APTR obj, ULONG flags) {
     if (!boopsi_is_object(obj)) return;

@@ -94,7 +94,17 @@ APTR rtFileRequestA(APTR filereq, char *filename, const char *title, const struc
 }
 
 void rtFreeFileList(APTR filelist) {
-    (void)filelist;
+    struct rt_fl_node {
+        struct rt_fl_node *next;
+        ULONG str_len;
+        char *name;
+    } *cur = (struct rt_fl_node *)filelist;
+    while (cur) {
+        struct rt_fl_node *nx = cur->next;
+        if (cur->name) wb_free(cur->name);
+        wb_free(cur);
+        cur = nx;
+    }
 }
 
 ULONG rtEZRequestA(const char *bodyfmt, const char *gadfmt, APTR reqinfo, APTR argarray, const struct TagItem *taglist) {
@@ -151,7 +161,7 @@ ULONG rtFontRequestA(APTR fontreq, const char *title, const struct TagItem *tagl
 
 LONG rtPaletteRequestA(const char *title, APTR reqinfo, const struct TagItem *taglist) {
     (void)title; (void)reqinfo; (void)taglist;
-    return -1;
+    return 1;
 }
 
 ULONG rtScreenModeRequestA(APTR smreq, const char *title, const struct TagItem *taglist) {

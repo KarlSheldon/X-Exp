@@ -2124,7 +2124,7 @@ static IPTR palette_dispatch(struct IClass *cl, APTR obj, Msg msg) {
         wb_memset(&tmp, 0, sizeof(tmp));
         while (ent && tmp.count < 64 && ent[tmp.count].mpe_ID != (-1)) {
             if (names && names[tmp.count]) tmp.labels[tmp.count] = names[tmp.count];
-            else { wb_snprintf(tmp.lbuf[tmp.count], sizeof(tmp.lbuf[0]), "Color %ld", (long)tmp.count); tmp.labels[tmp.count] = tmp.lbuf[tmp.count]; }
+            else { wb_snprintf(tmp.lbuf[tmp.count], sizeof(tmp.lbuf[0]), "Color %u", (unsigned)(tmp.count & 63)); tmp.labels[tmp.count] = tmp.lbuf[tmp.count]; }
             tmp.count++;
         }
         if (tmp.count == 0) { wb_strcpy(tmp.lbuf[0], "Color 0"); tmp.labels[0] = tmp.lbuf[0]; }

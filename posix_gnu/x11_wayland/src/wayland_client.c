@@ -95,7 +95,7 @@ void wl_display_disconnect(struct wl_display *dpy) {
 }
 
 int wl_display_get_fd(struct wl_display *dpy) { return dpy ? dpy->fd : -1; }
-int wl_display_flush(struct wl_display *dpy) { (void)dpy; return 0; }
+int wl_display_flush(struct wl_display *dpy) { return (dpy && dpy->fd >= 0) ? 0 : -1; }
 
 static void wl_dispatch_one(struct wl_display *dpy, uint32_t oid, uint16_t op, const uint8_t *pl, uint16_t plen) {
     wl_obj_t *o = wl_find_obj(dpy, oid);

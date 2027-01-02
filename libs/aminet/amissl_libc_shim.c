@@ -332,9 +332,31 @@ int sprintf(char *buf, const char *fmt, ...) {
     return r;
 }
 
-int printf(const char *fmt, ...) { (void)fmt; return 0; }
-int puts(const char *s) { (void)s; return 0; }
-int putchar(int c) { return c; }
+extern int  amissl_dos_delete(const char *path);
+extern int  amissl_dos_rename(const char *oldp, const char *newp);
+extern int  amissl_dos_stat(const char *path, unsigned long *sz_out, int *is_dir_out);
+extern long amissl_dos_puts(const char *s, long len);
+
+int printf(const char *fmt, ...) {
+    char buf[512];
+    va_list ap; va_start(ap, fmt);
+    int r = vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (r > 0) (void)amissl_dos_puts(buf, (long)(r < 511 ? r : 511));
+    return r;
+}
+int puts(const char *s) {
+    if (!s) return -1;
+    long n = (long)strlen(s);
+    if (n > 0) (void)amissl_dos_puts(s, n);
+    (void)amissl_dos_puts("\n", 1);
+    return (int)(n + 1);
+}
+int putchar(int c) {
+    char ch = (char)c;
+    (void)amissl_dos_puts(&ch, 1);
+    return c;
+}
 
 /* ---------------- Stdio backed by dos.library (plus virtual /dev/urandom) ---------------- */
 typedef struct {
@@ -417,8 +439,8 @@ char *fgets(char *s, int n, SHIM_FILE *f) {
 int ferror(SHIM_FILE *f) { return f ? f->err : 1; }
 int feof(SHIM_FILE *f) { return f ? f->eof : 1; }
 void setbuf(SHIM_FILE *f, char *buf) { (void)f; (void)buf; }
-int remove(const char *path) { (void)path; return -1; }
-int rename(const char *o, const char *n) { (void)o; (void)n; return -1; }
+int remove(const char *path) { return amissl_dos_delete(path); }
+int rename(const char *o, const char *n) { return amissl_dos_rename(o, n); }
 
 /* ---------------- Minimal X.509 helpers (mbedtls_x509_crt_parse_cn_inet_pton / parse_path) ---------------- */
 int inet_pton(int af, const char *src, void *dst) {
@@ -437,8 +459,26 @@ int inet_pton(int af, const char *src, void *dst) {
     }
     return 0;
 }
-void *opendir(const char *name) { (void)name; return NULL; }
-void *readdir(void *dir) { (void)dir; return NULL; }
-int   closedir(void *dir) { (void)dir; return 0; }
-int   stat(const char *path, void *st) { (void)path; (void)st; return -1; }
+int amissl_is_heap_ptr(const void *p) {
+    if (!p) return 0;
+    const uint32_t *hdr = ((const uint32_t *)p) - 2;
+    return hdr[1] == 0x53534C35U;
+}
+
+extern void *amissl_dos_opendir(const char *name);
+extern void *amissl_dos_readdir(void *dir);
+extern int   amissl_dos_closedir(void *dir);
+
+void *opendir(const char *name) { return amissl_dos_opendir(name); }
+void *readdir(void *dir) { return amissl_dos_readdir(dir); }
+int   closedir(void *dir) { return amissl_dos_closedir(dir); }
+int   stat(const char *path, void *st) {
+    unsigned long sz = 0; int is_dir = 0;
+    if (amissl_dos_stat(path, &sz, &is_dir) != 0) return -1;
+    if (st) {
+        unsigned long *w = (unsigned long *)st;
+        w[0] = sz;
+    }
+    return 0;
+}
 

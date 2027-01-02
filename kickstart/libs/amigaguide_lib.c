@@ -194,14 +194,53 @@ LONG GetAmigaGuideAttr(Tag tag, APTR handle, ULONG *storage) {
     }
     return 1;
 }
-STRPTR GetAmigaGuideString(LONG id) { (void)id; return (STRPTR)""; }
+STRPTR GetAmigaGuideString(LONG id) {
+    switch (id) {
+        case 1:  return (STRPTR)"Contents";
+        case 2:  return (STRPTR)"Index";
+        case 3:  return (STRPTR)"Help";
+        case 4:  return (STRPTR)"Retrace";
+        case 5:  return (STRPTR)"Browse <";
+        case 6:  return (STRPTR)"Browse >";
+        case 7:  return (STRPTR)"AmigaGuide";
+        case 8:  return (STRPTR)"Close";
+        case 9:  return (STRPTR)"Open...";
+        case 10: return (STRPTR)"Save As...";
+        case 11: return (STRPTR)"Print";
+        case 12: return (STRPTR)"Quit";
+        case 13: return (STRPTR)"Could not open database";
+        case 14: return (STRPTR)"Node not found";
+        default: return (STRPTR)"AmigaGuide";
+    }
+}
+
+typedef struct ag_msg_node {
+    struct Message msg;
+    ULONG          agm_Type;
+    APTR           agm_Data;
+    struct ag_msg_node *next;
+} ag_msg_node_t;
+static ag_msg_node_t *g_ag_msg_q = NULL;
+static ULONG g_ag_sig_mask = (1UL << 16);
 
 APTR OpenAmigaGuideAsyncA(APTR nag, const struct TagItem *attrs) {
     return OpenAmigaGuideA(nag, attrs);
 }
-ULONG AmigaGuideSignal(APTR cl) { (void)cl; return 0U; }
-APTR  GetAmigaGuideMsg(APTR cl) { (void)cl; return NULL; }
-void  ReplyAmigaGuideMsg(APTR amsg) { (void)amsg; }
+ULONG AmigaGuideSignal(APTR cl) {
+    return cl ? g_ag_sig_mask : 0U;
+}
+APTR GetAmigaGuideMsg(APTR cl) {
+    (void)cl;
+    if (!g_ag_msg_q) return NULL;
+    ag_msg_node_t *m = g_ag_msg_q;
+    g_ag_msg_q = m->next;
+    m->next = NULL;
+    return m;
+}
+void ReplyAmigaGuideMsg(APTR amsg) {
+    ag_msg_node_t *m = (ag_msg_node_t *)amsg;
+    if (m) wb_free(m);
+}
 LONG  SendAmigaGuideCmdA(APTR cl, const char *cmd, const struct TagItem *attrs) {
     (void)attrs;
     ag_doc_t *doc = (ag_doc_t *)cl;

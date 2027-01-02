@@ -235,8 +235,23 @@ LONG c_ix_sleep(ULONG secs) {
     if (g_dos && secs) am_dos_Delay(g_dos, (LONG)(secs * 50U));
     return 0;
 }
-ULONG c_ix_getuid(void) { return 0U; }
-ULONG c_ix_getgid(void) { return 0U; }
+static struct Library *g_ug = NULL;
+ULONG c_ix_getuid(void) {
+    if (!g_ug) g_ug = am_OpenLibrary("usergroup.library", 0);
+    if (g_ug) {
+        am_regs_t r; memset(&r, 0, sizeof(r));
+        return __amiga_lvo_call(g_ug, -36 /* getuid */, &r);
+    }
+    return 0U;
+}
+ULONG c_ix_getgid(void) {
+    if (!g_ug) g_ug = am_OpenLibrary("usergroup.library", 0);
+    if (g_ug) {
+        am_regs_t r; memset(&r, 0, sizeof(r));
+        return __amiga_lvo_call(g_ug, -54 /* getgid */, &r);
+    }
+    return 0U;
+}
 LONG c_ix_unsetenv(CONST_STRPTR name) {
     if (!g_dos || !name) { g_errno = 22; return -1; }
     (void)am_dos_DeleteVar(g_dos, name, 0x0100 /* GVF_LOCAL_ONLY */);
@@ -244,6 +259,16 @@ LONG c_ix_unsetenv(CONST_STRPTR name) {
 }
 STRPTR c_ix_realpath(CONST_STRPTR path, STRPTR out) {
     if (!path || !out) { g_errno = 22; return NULL; }
+    if (g_dos) {
+        BPTR lk = am_dos_Lock(g_dos, path, -2 /* ACCESS_READ */);
+        if (lk) {
+            am_regs_t r; memset(&r, 0, sizeof(r));
+            r.d[1] = lk; r.d[2] = (ULONG)(uintptr_t)out; r.d[3] = 256;
+            LONG ok = (LONG)__amiga_lvo_call(g_dos, -402 /* NameFromLock */, &r);
+            am_dos_UnLock(g_dos, lk);
+            if (ok) { g_errno = 0; return out; }
+        }
+    }
     am_strncpy(out, path, 256);
     g_errno = 0;
     return out;

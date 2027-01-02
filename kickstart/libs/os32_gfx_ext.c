@@ -515,7 +515,14 @@ APTR UCopperListInit(APTR uCopList, WORD n) {
     return uCopList;
 }
 
-void CBump(APTR copList) { (void)copList; }
+void CBump(APTR copList) {
+    ucop_rec_t *r = ucop_find(copList, TRUE);
+    if (r && r->count < MAX_UCOP_PAIRS) {
+        r->pairs[r->count * 2U + 0U] = 0x1FEU;
+        r->pairs[r->count * 2U + 1U] = 0U;
+        r->count++;
+    }
+}
 
 void CMove(APTR copList, APTR destination, LONG data) {
     ucop_rec_t *r = ucop_find(copList, TRUE);
@@ -539,8 +546,10 @@ void CWait(APTR copList, LONG v, LONG h) {
 /* VideoControl moved to m68k_kernel/gui/gfx_screen_sprite_engine.c (.text) */
 
 WORD CalcIVG(APTR view, struct ViewPort *vp) {
-    (void)view; (void)vp;
-    return 0;
+    (void)view;
+    if (!vp) return 3;
+    WORD gap = (WORD)(vp->DyOffset > 0 ? 3 : 4);
+    return gap;
 }
 
 APTR AttachPalExtra(struct ColorMap *cm, struct ViewPort *vp) {
@@ -559,8 +568,34 @@ ULONG CoerceMode(struct ViewPort *vp, ULONG monitorid, ULONG flags) {
 
 /* ChangeVPBitMap, AllocDBufInfo, FreeDBufInfo moved to m68k_kernel/gui/gfx_screen_sprite_engine.c (.text) */
 
-void SyncSBitMap(struct Layer *layer) { (void)layer; }
-void CopySBitMap(struct Layer *layer) { (void)layer; }
+void SyncSBitMap(struct Layer *layer) {
+    if (!layer || !layer->SuperBitMap || !layer->rp || !layer->rp->BitMap) return;
+    if (layer->SuperBitMap->bm_ARGB && layer->rp->BitMap->bm_ARGB) {
+        ULONG w = (ULONG)(layer->bounds.MaxX - layer->bounds.MinX + 1);
+        ULONG h = (ULONG)(layer->bounds.MaxY - layer->bounds.MinY + 1);
+        if (w > layer->SuperBitMap->bm_Width) w = layer->SuperBitMap->bm_Width;
+        if (h > layer->SuperBitMap->bm_Height) h = layer->SuperBitMap->bm_Height;
+        for (ULONG y = 0; y < h; y++) {
+            wb_memcpy(layer->SuperBitMap->bm_ARGB + y * layer->SuperBitMap->bm_Stride,
+                      layer->rp->BitMap->bm_ARGB + (ULONG)(layer->bounds.MinY + (LONG)y) * layer->rp->BitMap->bm_Stride + (ULONG)layer->bounds.MinX,
+                      (size_t)w * 4U);
+        }
+    }
+}
+void CopySBitMap(struct Layer *layer) {
+    if (!layer || !layer->SuperBitMap || !layer->rp || !layer->rp->BitMap) return;
+    if (layer->SuperBitMap->bm_ARGB && layer->rp->BitMap->bm_ARGB) {
+        ULONG w = (ULONG)(layer->bounds.MaxX - layer->bounds.MinX + 1);
+        ULONG h = (ULONG)(layer->bounds.MaxY - layer->bounds.MinY + 1);
+        if (w > layer->SuperBitMap->bm_Width) w = layer->SuperBitMap->bm_Width;
+        if (h > layer->SuperBitMap->bm_Height) h = layer->SuperBitMap->bm_Height;
+        for (ULONG y = 0; y < h; y++) {
+            wb_memcpy(layer->rp->BitMap->bm_ARGB + (ULONG)(layer->bounds.MinY + (LONG)y) * layer->rp->BitMap->bm_Stride + (ULONG)layer->bounds.MinX,
+                      layer->SuperBitMap->bm_ARGB + y * layer->SuperBitMap->bm_Stride,
+                      (size_t)w * 4U);
+        }
+    }
+}
 
 APTR InitTmpRas(APTR tmpRas, APTR buffer, LONG size) {
     if (tmpRas) {

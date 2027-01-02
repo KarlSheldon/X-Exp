@@ -59,6 +59,13 @@ IMPLEMENTED = {
     "BN_new", "BN_free", "BN_bin2bn", "BN_bn2bin", "BN_num_bits",
     "BN_set_word", "BN_hex2bn", "BN_bn2hex",
     "CRYPTO_malloc", "CRYPTO_zalloc", "CRYPTO_free",
+    "CRYPTO_realloc", "OPENSSL_cleanse", "RAND_priv_bytes",
+    "ERR_peek_last_error", "ERR_set_error_data",
+    "EVP_MD_get_size", "EVP_CIPHER_get_key_length",
+    "EVP_CIPHER_get_iv_length", "EVP_CIPHER_get_block_size",
+    "SSL_CTX_set_default_verify_dir", "SSL_CTX_set_default_verify_file",
+    "X509_get_version", "X509_get_serialNumber",
+    "BIO_ctrl_pending", "BIO_gets", "BIO_read_ex", "BIO_write_ex",
 }
 
 def main():
@@ -99,6 +106,7 @@ def main():
     lines.append('    ".section .text, \\"ax\\", @progbits\\n"')
     lines.append('    ".global _amissl_unimpl_stub\\n"')
     lines.append('    "_amissl_unimpl_stub:\\n"')
+    lines.append('    "    jsr c_amissl_record_unimpl\\n"')
     lines.append('    "    moveq #0, %d0\\n"')
     lines.append('    "    rts\\n"')
     lines.append(");")

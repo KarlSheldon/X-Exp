@@ -4,7 +4,12 @@
  */
 #include "aminet_lib_common.h"
 
-#if defined(MED_8CH)
+#if defined(MED_MIX)
+#define MED_LIBNAME "octamixplayer.library"
+#define MED_LIBID   "octamixplayer 7.0 (Clean-Room)"
+#define MED_PFX     octm
+#define MED_MAXCH   64
+#elif defined(MED_8CH)
 #define MED_LIBNAME "octaplayer.library"
 #define MED_LIBID   "octaplayer 7.0 (Clean-Room)"
 #define MED_PFX     octp
@@ -107,7 +112,9 @@ LONG c_MED_RenderPCM(med_mod_t *m, WORD *dst, LONG frames, ULONG rate_hz) {
     return frames;
 }
 
-#if defined(MED_8CH)
+#if defined(MED_MIX)
+AMINET_LIB_BASE_STUBS(octm, med_init)
+#elif defined(MED_8CH)
 AMINET_LIB_BASE_STUBS(octp, med_init)
 #else
 AMINET_LIB_BASE_STUBS(medp, med_init)

@@ -173,7 +173,8 @@
 /* ==================== Exec v47 LVOs ==================== */
 LVO1 lvo2_exec_findres,    exec_find_resident,     %a1
 LVO2 lvo2_exec_initres,    exec_init_resident,     %a1, %d1
-LVO0 lvo2_exec_noop,       exec_noop_void
+LVO0 lvo2_exec_disable,    exec_disable
+LVO0 lvo2_exec_enable,     exec_enable
 LVO3 lvo2_exec_insert,     exec_insert_node,       %a0, %a1, %a2
 LVO2 lvo2_exec_addhead,    exec_add_head,          %a0, %a1
 LVO2 lvo2_exec_addtail,    exec_add_tail,          %a0, %a1

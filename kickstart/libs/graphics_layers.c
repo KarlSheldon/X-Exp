@@ -2304,8 +2304,16 @@ struct Layer *WhichLayer(struct Layer_Info *li, LONG x, LONG y) {
 }
 void LockLayer(LONG d, struct Layer *l) { (void)d; if (l) l->Locked = TRUE; }
 void UnlockLayer(struct Layer *l) { if (l) l->Locked = FALSE; }
-void LockLayers(struct Layer_Info *li) { (void)li; }
-void UnlockLayers(struct Layer_Info *li) { (void)li; }
+void LockLayers(struct Layer_Info *li) {
+    if (!li) return;
+    li->Flags |= 0x0001;
+    for (struct Layer *l = li->top_layer; l; l = l->back) l->Locked = TRUE;
+}
+void UnlockLayers(struct Layer_Info *li) {
+    if (!li) return;
+    for (struct Layer *l = li->top_layer; l; l = l->back) l->Locked = FALSE;
+    li->Flags &= ~0x0001;
+}
 BOOL BeginUpdate(struct Layer *l) { if (l) l->Flags |= LAYERUPDATING; return TRUE; }
 void EndUpdate(struct Layer *l, BOOL flag) { (void)flag; if (l) l->Flags &= ~LAYERUPDATING; }
 struct Region *InstallClipRegion(struct Layer *l, struct Region *r) {
@@ -2657,8 +2665,8 @@ ULONG BestModeIDA(const struct TagItem *tags) {
     return (best_id != INVALID_ID) ? best_id : g_active_mode_id;
 }
 
-void LockLayerInfo(struct Layer_Info *li)   { (void)li; }
-void UnlockLayerInfo(struct Layer_Info *li) { (void)li; }
+void LockLayerInfo(struct Layer_Info *li)   { if (li) li->Flags |= 0x0002; }
+void UnlockLayerInfo(struct Layer_Info *li) { if (li) li->Flags &= ~0x0002; }
 
 /* ==================== Region APIs ==================== */
 struct Region *NewRegion(void) {
@@ -3289,12 +3297,13 @@ void SwapBitsRastPortClipRect(struct RastPort *rp, APTR cr) {
 }
 
 LONG FattenLayerInfo(struct Layer_Info *li) {
-    (void)li;
+    if (!li) return FALSE;
+    li->Flags |= 0x0004;
     return TRUE;
 }
 
 void ThinLayerInfo(struct Layer_Info *li) {
-    (void)li;
+    if (li) li->Flags &= ~0x0004;
 }
 
 LONG MoveLayerInFrontOf(struct Layer *layer_to_move, struct Layer *other_layer) {
@@ -3360,7 +3369,33 @@ struct Hook *InstallLayerInfoHook(struct Layer_Info *li, struct Hook *hook) {
 }
 
 void SortLayerCR(struct Layer *layer, LONG dx, LONG dy) {
-    (void)layer; (void)dx; (void)dy;
+    if (!layer || !layer->ClipRect || !layer->ClipRect->Next) return;
+    int swapped;
+    do {
+        swapped = 0;
+        struct ClipRect **pp = &layer->ClipRect;
+        while (*pp && (*pp)->Next) {
+            struct ClipRect *a = *pp;
+            struct ClipRect *b = a->Next;
+            int out_of_order = 0;
+            if (dy > 0) {
+                if (a->bounds.MinY < b->bounds.MinY || (a->bounds.MinY == b->bounds.MinY && dx > 0 && a->bounds.MinX < b->bounds.MinX)) out_of_order = 1;
+            } else if (dy < 0) {
+                if (a->bounds.MinY > b->bounds.MinY || (a->bounds.MinY == b->bounds.MinY && dx < 0 && a->bounds.MinX > b->bounds.MinX)) out_of_order = 1;
+            } else if (dx > 0 && a->bounds.MinX < b->bounds.MinX) out_of_order = 1;
+            else if (dx < 0 && a->bounds.MinX > b->bounds.MinX) out_of_order = 1;
+            if (out_of_order) {
+                a->Next = b->Next;
+                b->Next = a;
+                b->prev = a->prev;
+                a->prev = b;
+                if (a->Next) a->Next->prev = a;
+                *pp = b;
+                swapped = 1;
+            }
+            pp = &(*pp)->Next;
+        }
+    } while (swapped);
 }
 
 void DoHookClipRects(struct Hook *hook, struct RastPort *rp, const struct Rectangle *rect) {
@@ -3413,7 +3448,11 @@ BOOL ShowLayer(struct Layer *layer, struct Layer *in_front_of) {
 }
 
 BOOL SetLayerInfoBounds(struct Layer_Info *li, const struct Rectangle *bounds) {
-    (void)li; (void)bounds;
+    if (!li || !bounds) return FALSE;
+    if (bounds->MaxX >= bounds->MinX && bounds->MaxY >= bounds->MinY) {
+        li->ScreenW = (WORD)(bounds->MaxX - bounds->MinX + 1);
+        li->ScreenH = (WORD)(bounds->MaxY - bounds->MinY + 1);
+    }
     return TRUE;
 }
 

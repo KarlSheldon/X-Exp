@@ -381,4 +381,17 @@ static const ULONG g_mpega_functable[] __attribute__((used, section(".text.romta
     (ULONG)_mpega_scale,  /* -66 */
     0xFFFFFFFFUL
 };
-AMINET_LIB_ROMTAG(mpega, "mpega.library", "mpega 2.4 (Clean-Room)", 2)
+#if defined(MPEGA_020)
+#define MPEGA_LIBNAME "mpega020.library"
+#define MPEGA_LIBID   "mpega020 2.4 (Clean-Room)"
+#elif defined(MPEGA_040)
+#define MPEGA_LIBNAME "mpega040.library"
+#define MPEGA_LIBID   "mpega040 2.4 (Clean-Room)"
+#elif defined(MPEGA_060)
+#define MPEGA_LIBNAME "mpega060.library"
+#define MPEGA_LIBID   "mpega060 2.4 (Clean-Room)"
+#else
+#define MPEGA_LIBNAME "mpega.library"
+#define MPEGA_LIBID   "mpega 2.4 (Clean-Room)"
+#endif
+AMINET_LIB_ROMTAG(mpega, MPEGA_LIBNAME, MPEGA_LIBID, 2)

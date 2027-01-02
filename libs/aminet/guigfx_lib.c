@@ -322,24 +322,61 @@ ULONG c_SetPictureAttrsA(ggfx_pic_t *pic, const struct TagItem *tags) {
 }
 
 BOOL c_UpdatePicture(ggfx_pic_t *pic) {
-    (void)pic;
-    return TRUE;
+    return (pic && pic->pixels) ? TRUE : FALSE;
 }
 ULONG c_MapPaletteA(APTR dh, APTR palette, APTR pentab, const struct TagItem *tags) {
-    (void)dh; (void)palette; (void)pentab; (void)tags;
-    return 0;
+    (void)dh; (void)tags;
+    if (!palette || !pentab) return 0;
+    const ULONG *rgb = (const ULONG *)palette;
+    UBYTE *pens = (UBYTE *)pentab;
+    for (ULONG i = 0; i < 16U; i++) {
+        ULONG c = rgb[i];
+        ULONG r = (c >> 16) & 0xFFU, g = (c >> 8) & 0xFFU, b = c & 0xFFU;
+        ULONG lum = (r * 30U + g * 59U + b * 11U) / 100U;
+        pens[i] = (UBYTE)((lum * 3U) / 255U);
+    }
+    return 16U;
 }
 LONG c_MapPenA(APTR dh, ULONG rgb, const struct TagItem *tags) {
-    (void)dh; (void)rgb; (void)tags;
-    return 1;
+    (void)dh; (void)tags;
+    ULONG r = (rgb >> 16) & 0xFFU, g = (rgb >> 8) & 0xFFU, b = rgb & 0xFFU;
+    ULONG lum = (r * 30U + g * 59U + b * 11U) / 100U;
+    return (LONG)((lum * 7U) / 255U);
 }
 BOOL c_IsPictureA(CONST_STRPTR name, const struct TagItem *tags) {
-    (void)name; (void)tags;
+    (void)tags;
+    if (!name || !name[0]) return FALSE;
+    struct Library *dos = am_OpenLibrary("dos.library", 36);
+    if (!dos) return FALSE;
+    BPTR fh = am_dos_Open(dos, name, 1005 /* MODE_OLDFILE */);
+    if (!fh) return FALSE;
+    UBYTE hdr[12]; memset(hdr, 0, sizeof(hdr));
+    LONG n = am_dos_Read(dos, fh, hdr, 12);
+    am_dos_Close(dos, fh);
+    if (n < 4) return FALSE;
+    if (hdr[0]==0x89 && hdr[1]=='P' && hdr[2]=='N' && hdr[3]=='G') return TRUE;
+    if (hdr[0]==0xFF && hdr[1]==0xD8 && hdr[2]==0xFF) return TRUE;
+    if (hdr[0]=='G' && hdr[1]=='I' && hdr[2]=='F' && hdr[3]=='8') return TRUE;
+    if (hdr[0]=='B' && hdr[1]=='M') return TRUE;
+    if (n >= 12 && hdr[0]=='F' && hdr[1]=='O' && hdr[2]=='R' && hdr[3]=='M' &&
+        hdr[8]=='I' && hdr[9]=='L' && hdr[10]=='B' && hdr[11]=='M') return TRUE;
     return FALSE;
 }
 BOOL c_CreatePictureMaskA(ggfx_pic_t *pic, UBYTE *mask, UWORD maskwidth, const struct TagItem *tags) {
-    (void)pic; (void)mask; (void)maskwidth; (void)tags;
-    return FALSE;
+    (void)tags;
+    if (!pic || !pic->pixels || !mask || !maskwidth) return FALSE;
+    for (ULONG y = 0; y < pic->height; y++) {
+        UBYTE *row = mask + y * (ULONG)maskwidth;
+        for (ULONG x = 0; x < pic->width; x++) {
+            ULONG byte_i = x >> 3;
+            if (byte_i >= maskwidth) break;
+            ULONG px = pic->pixels[y * pic->width + x];
+            UBYTE bit = (UBYTE)(0x80U >> (x & 7U));
+            if ((px >> 24) != 0U) row[byte_i] |= bit;
+            else row[byte_i] &= (UBYTE)~bit;
+        }
+    }
+    return TRUE;
 }
 
 AMINET_LIB_BASE_STUBS(ggfx, ggfx_init)

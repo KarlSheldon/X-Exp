@@ -76,7 +76,8 @@ extern void lvo_bsd_gethostname(void);
 extern void lvo_bsd_gethostid(void);
 
 /* Phase 4 trampolines (kickstart/libs/lvo_trampolines.S) */
-extern void lvo2_exec_findres(void), lvo2_exec_initres(void), lvo2_exec_noop(void);
+extern void lvo2_exec_findres(void), lvo2_exec_initres(void);
+extern void lvo2_exec_disable(void), lvo2_exec_enable(void);
 extern void lvo2_exec_forbid(void), lvo2_exec_permit(void);
 extern void k68_task_switch_asm(uint32_t *save_sp, uint32_t new_sp);
 extern void k68_task_trampoline(void);
@@ -527,7 +528,6 @@ static struct Resident g_residents[MAX_RESIDENTS];
 static int g_resident_cnt = 0;
 
 /* ==================== Exec Lists ==================== */
-void exec_noop_void(void) { }
 
 void exec_new_list(struct List *l, UBYTE type) {
     l->lh_Head = (struct Node *)&l->lh_Tail;
@@ -632,6 +632,8 @@ typedef struct exec_sched_slot {
     uint8_t         is_root;
     uint8_t         is_kthread;
     BYTE            saved_tdnest;
+    BYTE            saved_idnest;
+    UWORD           saved_ipl;
     ULONG           wait_mask;
     struct MsgPort *wait_port;
     char            cwd[192];
@@ -650,6 +652,8 @@ static void exec_sched_ensure_root(void) {
     g_sched[0].state = SCHED_RUNNING;
     g_sched[0].is_root = 1;
     g_sched[0].saved_tdnest = -1;
+    g_sched[0].saved_idnest = -1;
+    g_sched[0].saved_ipl = 0;
     g_cur_slot = 0;
     g_sched_inited = 1;
 }
@@ -711,11 +715,22 @@ static void exec_sched_switch_to(int next_idx) {
     if (next_idx < 0 || next_idx >= EXEC_MAX_TASKS || next_idx == g_cur_slot) return;
     int old = g_cur_slot;
     g_sched[old].saved_tdnest = g_sysbase->TDNestCnt;
+    g_sched[old].saved_idnest = g_sysbase->IDNestCnt;
     dos_task_ctx_save(g_sched[old].cwd, sizeof(g_sched[old].cwd), &g_sched[old].ioerr);
     g_cur_slot = next_idx;
     g_sched[next_idx].state = SCHED_RUNNING;
     g_sysbase->ThisTask = g_sched[next_idx].task;
     g_sysbase->TDNestCnt = g_sched[next_idx].saved_tdnest;
+    g_sysbase->IDNestCnt = g_sched[next_idx].saved_idnest;
+#ifdef __m68k__
+    {
+        uint16_t sr = 0;
+        __asm__ volatile("move.w %%sr, %0" : "=d"(sr));
+        uint16_t target_ipl = (g_sysbase->IDNestCnt >= 0) ? 0x0700U : (uint16_t)(g_sched[next_idx].saved_ipl & 0x0700U);
+        sr = (uint16_t)((sr & ~0x0700U) | target_ipl);
+        __asm__ volatile("move.w %0, %%sr" :: "d"(sr) : "cc");
+    }
+#endif
     dos_task_ctx_restore(g_sched[next_idx].cwd, g_sched[next_idx].ioerr);
     k68_task_switch_asm(&g_sched[old].sp, g_sched[next_idx].sp);
     exec_sched_reap_zombies(g_cur_slot);
@@ -737,7 +752,7 @@ int exec_is_root_task(void) {
 
 int exec_yield(void) {
     exec_sched_ensure_root();
-    if (!g_sysbase || g_sysbase->TDNestCnt >= 0) return 0;
+    if (!g_sysbase || g_sysbase->TDNestCnt >= 0 || g_sysbase->IDNestCnt >= 0) return 0;
     int next = exec_sched_pick_next(g_cur_slot);
     if (next < 0) return 0;
     g_sched[g_cur_slot].state = SCHED_READY;
@@ -748,7 +763,7 @@ int exec_yield(void) {
 int exec_yield_any(void) {
     static int g_rr_cursor = 0;
     exec_sched_ensure_root();
-    if (!g_sysbase || g_sysbase->TDNestCnt >= 0) return 0;
+    if (!g_sysbase || g_sysbase->TDNestCnt >= 0 || g_sysbase->IDNestCnt >= 0) return 0;
     exec_sched_wake_check();
     int next = -1;
     for (int step = 1; step <= EXEC_MAX_TASKS; step++) {
@@ -770,7 +785,7 @@ void exec_coop_yield_if_due(uint32_t quantum_ms) {
     static uint32_t s_cnt = 0U;
     static uint32_t s_last_ms = 0U;
     if ((++s_cnt & 63U) != 0U) return;
-    if (!g_sched_inited || !g_sysbase || g_sysbase->TDNestCnt >= 0) return;
+    if (!g_sched_inited || !g_sysbase || g_sysbase->TDNestCnt >= 0 || g_sysbase->IDNestCnt >= 0) return;
     if (!exec_has_other_tasks()) return;
     uint32_t now = pv_r32(KPV_RTC_BASE + 0x08);
     if ((uint32_t)(now - s_last_ms) >= quantum_ms) {
@@ -817,6 +832,8 @@ struct Task *exec_spawn_kernel_task(const char *name, BYTE pri, uint32_t stack_s
     s->is_root      = 0;
     s->is_kthread   = 1;
     s->saved_tdnest = -1;
+    s->saved_idnest = -1;
+    s->saved_ipl = 0;
     dos_task_ctx_save(s->cwd, sizeof(s->cwd), &s->ioerr);
     s->ioerr = 0;
 
@@ -840,34 +857,74 @@ struct Task *exec_spawn_kernel_task(const char *name, BYTE pri, uint32_t stack_s
     return t;
 }
 
+static void exec_resched_if_higher(void) {
+    if (!g_sysbase || g_sysbase->TDNestCnt >= 0 || g_sysbase->IDNestCnt >= 0) return;
+    exec_sched_wake_check();
+    int cur_pri = g_sched[g_cur_slot].task ? (int)g_sched[g_cur_slot].task->tc_Node.ln_Pri : 0;
+    int best = -1;
+    int best_pri = cur_pri;
+    for (int step = 1; step < EXEC_MAX_TASKS; step++) {
+        int i = (g_cur_slot + step) % EXEC_MAX_TASKS;
+        if (g_sched[i].state != SCHED_READY || !g_sched[i].task) continue;
+        int pri = (int)g_sched[i].task->tc_Node.ln_Pri;
+        if (pri > best_pri) {
+            best = i;
+            best_pri = pri;
+        }
+    }
+    if (best >= 0) {
+        g_sched[g_cur_slot].state = SCHED_READY;
+        exec_sched_switch_to(best);
+    }
+}
+
 void exec_forbid(void) {
     exec_sched_ensure_root();
-    if (g_sysbase) g_sysbase->TDNestCnt++;
+    if (g_sysbase) {
+        if (g_sysbase->TDNestCnt < 127) g_sysbase->TDNestCnt++;
+        if (g_sysbase->ThisTask) g_sysbase->ThisTask->tc_TDNestCnt = g_sysbase->TDNestCnt;
+    }
 }
 
 void exec_permit(void) {
     exec_sched_ensure_root();
     if (g_sysbase && g_sysbase->TDNestCnt >= 0) {
         g_sysbase->TDNestCnt--;
-        if (g_sysbase->TDNestCnt < 0) {
-            exec_sched_wake_check();
-            int cur_pri = g_sched[g_cur_slot].task ? (int)g_sched[g_cur_slot].task->tc_Node.ln_Pri : 0;
-            int best = -1;
-            int best_pri = cur_pri;
-            for (int step = 1; step < EXEC_MAX_TASKS; step++) {
-                int i = (g_cur_slot + step) % EXEC_MAX_TASKS;
-                if (g_sched[i].state != SCHED_READY || !g_sched[i].task) continue;
-                int pri = (int)g_sched[i].task->tc_Node.ln_Pri;
-                if (pri > best_pri) {
-                    best = i;
-                    best_pri = pri;
-                }
-            }
-            if (best >= 0) {
-                g_sched[g_cur_slot].state = SCHED_READY;
-                exec_sched_switch_to(best);
-            }
-        }
+        if (g_sysbase->ThisTask) g_sysbase->ThisTask->tc_TDNestCnt = g_sysbase->TDNestCnt;
+        if (g_sysbase->TDNestCnt < 0) exec_resched_if_higher();
+    }
+}
+
+void exec_disable(void) {
+    exec_sched_ensure_root();
+    if (!g_sysbase) return;
+    if (g_sysbase->IDNestCnt < 0) {
+#ifdef __m68k__
+        uint16_t sr = 0;
+        __asm__ volatile("move.w %%sr, %0" : "=d"(sr));
+        g_sched[g_cur_slot].saved_ipl = (UWORD)(sr & 0x0700U);
+        __asm__ volatile("ori.w #0x0700, %%sr" ::: "cc");
+#else
+        g_sched[g_cur_slot].saved_ipl = 0;
+#endif
+    }
+    if (g_sysbase->IDNestCnt < 127) g_sysbase->IDNestCnt++;
+    if (g_sysbase->ThisTask) g_sysbase->ThisTask->tc_IDNestCnt = g_sysbase->IDNestCnt;
+}
+
+void exec_enable(void) {
+    exec_sched_ensure_root();
+    if (!g_sysbase || g_sysbase->IDNestCnt < 0) return;
+    g_sysbase->IDNestCnt--;
+    if (g_sysbase->ThisTask) g_sysbase->ThisTask->tc_IDNestCnt = g_sysbase->IDNestCnt;
+    if (g_sysbase->IDNestCnt < 0) {
+#ifdef __m68k__
+        uint16_t sr = 0;
+        __asm__ volatile("move.w %%sr, %0" : "=d"(sr));
+        sr = (uint16_t)((sr & ~0x0700U) | (g_sched[g_cur_slot].saved_ipl & 0x0700U));
+        __asm__ volatile("move.w %0, %%sr" :: "d"(sr) : "cc");
+#endif
+        exec_resched_if_higher();
     }
 }
 
@@ -893,6 +950,8 @@ int exec_sched_spawn_process(struct Process *child, void *entry_pc,
     s->state = SCHED_READY;
     s->is_root = 0;
     s->saved_tdnest = -1;
+    s->saved_idnest = -1;
+    s->saved_ipl = 0;
     dos_task_ctx_save(s->cwd, sizeof(s->cwd), &s->ioerr);
     s->ioerr = 0;
 
@@ -2386,8 +2445,8 @@ ULONG exec_obtain_quick_vector(APTR code) {
 static const lvo_ent_t g_exec_lvos[] = {
     { 78,  (APTR)lvo2_exec_initstruct },{ 84,  (APTR)lvo2_exec_makelib },
     { 90,  (APTR)lvo2_exec_makefuncs }, { 96,  (APTR)lvo2_exec_findres },
-    { 102, (APTR)lvo2_exec_initres },   { 120, (APTR)lvo2_exec_noop },
-    { 126, (APTR)lvo2_exec_noop },      { 132, (APTR)lvo2_exec_forbid },
+    { 102, (APTR)lvo2_exec_initres },   { 120, (APTR)lvo2_exec_disable },
+    { 126, (APTR)lvo2_exec_enable },    { 132, (APTR)lvo2_exec_forbid },
     { 138, (APTR)lvo2_exec_permit },    { 186, (APTR)lvo2_exec_allocate },
     { 192, (APTR)lvo2_exec_deallocate },{ 198, (APTR)lvo_exec_allocmem },
     { 204, (APTR)lvo2_exec_allocabs },  { 210, (APTR)lvo_exec_freemem },
@@ -3525,6 +3584,9 @@ struct Library *exec_open_library(const char *name, ULONG ver) {
         for (const char *q = name; *q; q++) {
             if (*q == ':') { k68_snprintf(probes[pcnt++], sizeof(probes[0]), "%s", name); break; }
         }
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "PROGDIR:Classes/%s", lookup);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "PROGDIR:Libs/%s", lookup);
+        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "PROGDIR:%s", lookup);
         k68_snprintf(probes[pcnt++], sizeof(probes[0]), "LIBS:%s", lookup);
         if (base != lookup) k68_snprintf(probes[pcnt++], sizeof(probes[0]), "LIBS:%s", base);
         k68_snprintf(probes[pcnt++], sizeof(probes[0]), "LIBS:AmiSSL/%s", base);
@@ -3537,9 +3599,6 @@ struct Library *exec_open_library(const char *name, ULONG ver) {
         k68_snprintf(probes[pcnt++], sizeof(probes[0]), "CLASSES:%s", lookup);
         k68_snprintf(probes[pcnt++], sizeof(probes[0]), "SYS:Classes/Gadgets/%s", base);
         k68_snprintf(probes[pcnt++], sizeof(probes[0]), "SYS:Classes/Images/%s", base);
-        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "PROGDIR:Classes/%s", lookup);
-        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "PROGDIR:Libs/%s", lookup);
-        k68_snprintf(probes[pcnt++], sizeof(probes[0]), "PROGDIR:%s", lookup);
         if (g_cwd[0]) {
             size_t cl = k68_strlen(g_cwd);
             if (cl > 0 && (g_cwd[cl - 1] == '/' || g_cwd[cl - 1] == ':'))

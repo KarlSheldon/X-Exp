@@ -73,8 +73,17 @@ ULONG c_gn_get_global_user(void) {
 void c_gn_set_global_user(APTR u) {
     if (g_gb && u) memcpy(&g_gb->global_user, u, sizeof(struct GenUser));
 }
-void c_gn_clear_users(void) {}
-LONG c_gn_reload_users(void) { return 1; }
+void c_gn_clear_users(void) {
+    if (g_gb) memset(&g_gb->global_user, 0, sizeof(struct GenUser));
+}
+LONG c_gn_reload_users(void) {
+    if (g_gb) {
+        gn_copy(g_gb->global_user.us_name, "root", 32);
+        gn_copy(g_gb->global_user.us_dir, "SYS:", 64);
+        gn_copy(g_gb->global_user.us_shell, "SYS:C/Shell", 64);
+    }
+    return 1;
+}
 LONG c_gn_read_file(const char *path, APTR buf, LONG len) {
     struct Library *dos = gn_dos();
     if (!dos || !path || !buf || len <= 0) return -1;
@@ -93,10 +102,48 @@ LONG c_gn_write_file(const char *path, APTR buf, LONG len) {
     am_dos_Close(dos, fh);
     return n;
 }
-LONG c_gn_parse_config(APTR pd, const char *file) { (void)pd; (void)file; return 0; }
-LONG c_gn_parse_next(APTR pd) { (void)pd; return 0; }
-LONG c_gn_parse_next_line(APTR pd) { (void)pd; return 0; }
-void c_gn_parse_end(APTR pd) { (void)pd; }
+struct gn_parse_state {
+    BPTR fh;
+    char line[256];
+};
+LONG c_gn_parse_config(APTR pd, const char *file) {
+    struct Library *dos = gn_dos();
+    if (!pd || !file || !dos) return 0;
+    struct gn_parse_state *ps = (struct gn_parse_state *)pd;
+    ps->fh = am_dos_Open(dos, file, 1005);
+    ps->line[0] = '\0';
+    return ps->fh ? 1 : 0;
+}
+LONG c_gn_parse_next_line(APTR pd) {
+    struct Library *dos = gn_dos();
+    struct gn_parse_state *ps = (struct gn_parse_state *)pd;
+    if (!ps || !ps->fh || !dos) return 0;
+    int i = 0;
+    char c = 0;
+    while (i < 254 && am_dos_Read(dos, ps->fh, &c, 1) == 1) {
+        if (c == '\n') break;
+        if (c != '\r') ps->line[i++] = c;
+    }
+    ps->line[i] = '\0';
+    return (i > 0 || c == '\n') ? 1 : 0;
+}
+LONG c_gn_parse_next(APTR pd) {
+    while (c_gn_parse_next_line(pd)) {
+        struct gn_parse_state *ps = (struct gn_parse_state *)pd;
+        char *p = ps->line;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p && *p != '#' && *p != ';') return 1;
+    }
+    return 0;
+}
+void c_gn_parse_end(APTR pd) {
+    struct Library *dos = gn_dos();
+    struct gn_parse_state *ps = (struct gn_parse_state *)pd;
+    if (ps && ps->fh && dos) {
+        am_dos_Close(dos, ps->fh);
+        ps->fh = 0;
+    }
+}
 ULONG c_gn_realloc_copy(APTR *dst, const char *src) {
     if (!g_gb || !dst) return 0;
     if (*dst) gn_free(*dst);

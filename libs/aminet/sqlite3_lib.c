@@ -294,11 +294,34 @@ LONG c_sqlite3_column_type(sql_stmt_t *st, LONG col) {
 }
 LONG c_sqlite3_changes(sqlite3_t *db) { return db ? db->changes : 0; }
 CONST_STRPTR c_sqlite3_errmsg(sqlite3_t *db) { return db ? db->errmsg : "invalid db"; }
-void c_sqlite3_free(APTR p) { (void)p; }
+#define SQL3_MAGIC 0x53514C33U
+static char *sq_alloc_str(const char *s) {
+    if (!s || !g_sysbase) return NULL;
+    ULONG len = (ULONG)am_strlen(s) + 1U;
+    am_regs_t r; memset(&r, 0, sizeof(r));
+    r.d[0] = len + 8U;
+    r.d[1] = MEMF_PUBLIC | MEMF_CLEAR;
+    ULONG *hdr = (ULONG *)(uintptr_t)__amiga_lvo_call(g_sysbase, -684 /* AllocVec */, &r);
+    if (!hdr) return NULL;
+    hdr[0] = SQL3_MAGIC;
+    hdr[1] = len;
+    char *out = (char *)(hdr + 2);
+    memcpy(out, s, len);
+    return out;
+}
+void c_sqlite3_free(APTR p) {
+    if (!p || !g_sysbase) return;
+    ULONG *hdr = ((ULONG *)p) - 2;
+    if (hdr[0] != SQL3_MAGIC) return;
+    hdr[0] = 0U;
+    am_regs_t r; memset(&r, 0, sizeof(r));
+    r.a[1] = (ULONG)(uintptr_t)hdr;
+    (void)__amiga_lvo_call(g_sysbase, -690 /* FreeVec */, &r);
+}
 
 typedef int (*sq_exec_cb)(void *arg, int ncols, char **vals, char **names);
 LONG c_sqlite3_exec(sqlite3_t *db, CONST_STRPTR sql, sq_exec_cb cb, void *arg, char **errmsg) {
-    (void)errmsg;
+    if (errmsg) *errmsg = NULL;
     if (!db || !sql) return SQLITE_ERR;
     const char *p = sql;
     char single[256];
@@ -311,7 +334,10 @@ LONG c_sqlite3_exec(sqlite3_t *db, CONST_STRPTR sql, sq_exec_cb cb, void *arg, c
         if (*p == ';') p++;
         if (sl == 0) continue;
         sql_stmt_t *st = NULL;
-        if (c_sqlite3_prepare_v2(db, single, sl, &st, NULL) != SQLITE_OK) return SQLITE_ERR;
+        if (c_sqlite3_prepare_v2(db, single, sl, &st, NULL) != SQLITE_OK) {
+            if (errmsg) *errmsg = sq_alloc_str(db->errmsg);
+            return SQLITE_ERR;
+        }
         if (cb && st->started) {
             while (c_sqlite3_step(st) == SQLITE_ROW) {
                 char *vals[SQL_MAX_COLS]; char *names[SQL_MAX_COLS];

@@ -199,9 +199,21 @@ CONST_STRPTR c_psdNumToStr(ULONG type, LONG idx, CONST_STRPTR def) {
     }
     return def ? def : "Unknown";
 }
+typedef struct {
+    ULONG lvl;
+    char  origin[24];
+    char  msg[64];
+} psd_err_rec_t;
+static psd_err_rec_t g_psd_errs[8];
+static ULONG g_psd_err_idx = 0;
+
 APTR c_psdAddErrorMsgA(ULONG lvl, CONST_STRPTR orig, CONST_STRPTR str, APTR args) {
-    (void)lvl; (void)orig; (void)str; (void)args;
-    return NULL;
+    (void)args;
+    psd_err_rec_t *e = &g_psd_errs[g_psd_err_idx++ & 7U];
+    e->lvl = lvl;
+    am_strncpy(e->origin, orig ? orig : "poseidon", sizeof(e->origin));
+    am_strncpy(e->msg, str ? str : "", sizeof(e->msg));
+    return e;
 }
 APTR c_psdClaimAppBindingA(const struct TagItem *tags) {
     psd_binding_t *b = (psd_binding_t *)c_psdAllocVec(sizeof(*b));

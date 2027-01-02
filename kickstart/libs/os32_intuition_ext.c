@@ -46,12 +46,14 @@ void Intuition_Feed(APTR iEvent) {
 }
 
 BOOL ClearDMRequest(struct Window *w) {
-    (void)w;
+    if (!w) return FALSE;
+    w->DMRequest = NULL;
     return TRUE;
 }
 
 BOOL SetDMRequest(struct Window *w, APTR req) {
-    (void)w; (void)req;
+    if (!w) return FALSE;
+    w->DMRequest = req;
     return TRUE;
 }
 

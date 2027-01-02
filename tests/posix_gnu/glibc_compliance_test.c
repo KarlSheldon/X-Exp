@@ -2689,6 +2689,37 @@ int main(int argc, char **argv) {
         int ok_rseq = ((rq_reg == 0 && rq_unr == 0) || (rq_reg == -1 && errno == EBUSY));
         CHECK(ca_rc == 0 && pk > 0 && pkm == 0 && pkf == 0 && ok_rseq,
               "clock_adjtime + pkey_alloc/mprotect/free + rseq");
+
+        /* 38. Phase 3 complete syscall coverage smoke tests */
+        uint8_t okstat[32]; memset(okstat, 0, sizeof(okstat));
+        long rc_ostat = syscall(18 /* oldstat */, "/", okstat);
+        long rc_sysfs = syscall(135 /* sysfs */, 3, 0, 0);
+        long rc_klog  = syscall(103 /* syslog */, 10, 0, 0);
+        long rc_adj   = syscall(124 /* adjtimex */, &tx);
+        long rc_ios   = syscall(282 /* ioprio_set */, 1, 0, (2 << 13) | 5);
+        long rc_iog   = syscall(283 /* ioprio_get */, 1, 0);
+        long rc_kcmp  = syscall(347 /* kcmp */, getpid(), getpid(), 1 /* KCMP_VM */, 0, 0);
+        long kid      = syscall(279 /* add_key */, "user", "tkey", "hello", 5, 0);
+        char kbuf[16]; memset(kbuf, 0, sizeof(kbuf));
+        long rc_krd   = (kid > 0) ? syscall(281 /* keyctl */, 11 /* READ */, kid, kbuf, 16, 0) : -1;
+        long rc_krv   = (kid > 0) ? syscall(281 /* keyctl */, 3 /* REVOKE */, kid, 0, 0, 0) : -1;
+        uint32_t aio_ctx = 0;
+        long rc_aioc  = syscall(241 /* io_setup */, 4, &aio_ctx);
+        long rc_aiod  = (rc_aioc == 0) ? syscall(242 /* io_destroy */, aio_ctx) : -1;
+        uint64_t mid = 0;
+        long rc_lmnt  = syscall(458 /* listmount */, NULL, &mid, 1, 0);
+        uint8_t smbuf[160]; memset(smbuf, 0, sizeof(smbuf));
+        long rc_smnt  = syscall(457 /* statmount */, NULL, smbuf, sizeof(smbuf), 0);
+        long rc_fwk   = syscall(454 /* futex_wake */, &aio_ctx, 0xFFFFFFFFU, 1, 0);
+        long rc_llv   = syscall(444 /* landlock_create_ruleset */, 0, 0, 1 /* VERSION */);
+        int ur_fd     = (int)syscall(425 /* io_uring_setup */, 8, smbuf);
+        if (ur_fd >= 0) close(ur_fd);
+        CHECK(rc_ostat == 0 && rc_sysfs == 6 && rc_klog >= 512 && rc_adj == 0 &&
+              rc_ios == 0 && rc_iog == ((2 << 13) | 5) && rc_kcmp == 0 &&
+              kid > 0 && rc_krd == 5 && memcmp(kbuf, "hello", 5) == 0 && rc_krv == 0 &&
+              rc_aioc == 0 && rc_aiod == 0 && rc_lmnt == 1 && mid == 1ULL &&
+              rc_smnt == 0 && rc_fwk == 0 && rc_llv == 4 && ur_fd >= 0,
+              "Phase3 syscalls (oldstat/sysfs/syslog/adjtimex/ioprio/kcmp/keyctl/aio/mount/futex/landlock/io_uring)");
     }
 
     printf("[GLIBC-TEST] SUMMARY: %d passed, %d failed\n", g_pass, g_fail);

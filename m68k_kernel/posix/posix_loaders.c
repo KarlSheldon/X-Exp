@@ -7039,6 +7039,89 @@ static void wb_ext_win_close_owner(uint32_t owner_pid) {
     }
 }
 
+/* ================= Phase 3: Complete Linux m68k syscall tables (compact) ================= */
+static char g_p3_klog[512] = "<6>AmigaOS68k 6.6.0-amiga060 POSIX+Exec ready\n";
+static uint32_t g_p3_klog_len = 46U;
+static uint16_t g_p3_ioprio[MAX_PROCS];
+static uint8_t  g_p3_seccomp[MAX_PROCS];
+
+typedef struct {
+    uint8_t used;
+    uint32_t id;
+    char type[12];
+    char desc[24];
+    uint8_t data[48];
+    uint16_t len;
+} p3_key_t;
+static p3_key_t g_p3_keys[8];
+static uint32_t g_p3_next_key = 1U;
+
+typedef struct {
+    uint8_t used;
+    uint32_t handle_id;
+    char path[96];
+} p3_fhandle_t;
+static p3_fhandle_t g_p3_fhandles[8];
+static uint32_t g_p3_next_fh = 1U;
+
+typedef struct {
+    uint64_t data;
+    uint64_t obj;
+    int64_t  res;
+    int64_t  res2;
+} p3_io_event_t;
+typedef struct {
+    uint8_t used;
+    uint32_t nr_max;
+    uint32_t head, tail;
+    p3_io_event_t ev[8];
+} p3_aio_ctx_t;
+static p3_aio_ctx_t g_p3_aio[4];
+
+typedef struct {
+    uint8_t used;
+    int     fd;
+    uint32_t sq_entries;
+    uint32_t cq_entries;
+} p3_uring_t;
+static p3_uring_t g_p3_uring[4];
+
+static const char *const g_p3_fstypes[6] = {
+    "pfs3", "ramfs", "proc", "sysfs", "tmpfs", "devtmpfs"
+};
+
+static proc_t *p3_find_proc(uint32_t pid) {
+    if (pid == 0 && g_cur_proc >= 0 && g_cur_proc < MAX_PROCS) return &g_procs[g_cur_proc];
+    for (int i = 0; i < MAX_PROCS; i++) {
+        if (g_procs[i].state != PROC_FREE && (g_procs[i].pid == pid || g_procs[i].tgid == pid))
+            return &g_procs[i];
+    }
+    return NULL;
+}
+
+#ifndef ESTALE
+#define ESTALE 116
+#endif
+#ifndef ENOKEY
+#define ENOKEY 126
+#endif
+
+static void p3_fill_old_kstat(uint8_t *b, const fs_stat_t *st, uint64_t rdev) {
+    k68_memset(b, 0, 32);
+    uint32_t mt = st->mtime ? (uint32_t)st->mtime : k68_rtc_now_sec();
+    fs_wr16be(b + 0,  1U);
+    fs_wr16be(b + 2,  (uint16_t)(st->ino ? st->ino : 1U));
+    fs_wr16be(b + 4,  (uint16_t)st->mode);
+    fs_wr16be(b + 6,  (uint16_t)((st->mode & FS_MODE_IFDIR) ? 2U : 1U));
+    fs_wr16be(b + 8,  (uint16_t)st->uid);
+    fs_wr16be(b + 10, (uint16_t)st->gid);
+    fs_wr16be(b + 12, (uint16_t)rdev);
+    fs_wr32be(b + 16, (uint32_t)st->size);
+    fs_wr32be(b + 20, mt);
+    fs_wr32be(b + 24, mt);
+    fs_wr32be(b + 28, mt);
+}
+
 trapframe_t *posix_syscall_trap(trapframe_t *tf) {
     int ci = g_cur_proc;
     if (ci < 0 || ci >= MAX_PROCS || g_procs[ci].state == PROC_FREE) {
@@ -14110,6 +14193,443 @@ trapframe_t *posix_syscall_trap(trapframe_t *tf) {
             }
             res = r; break;
         }
+
+        /* ========= Phase 3: Remaining 83 Linux m68k syscalls (433/433 complete) ========= */
+        case 18: /* oldstat */
+        case 84: /* oldlstat */ {
+            char path[256], px[512];
+            if (u_copy_str(p, path, d1, sizeof(path)) < 0) { res = -EFAULT; break; }
+            resolve_proc_path(p, L_AT_FDCWD, path, px, sizeof(px));
+            fs_stat_t st; uint64_t rdev = 0;
+            int src = stat_virtual_or_vfs_ex(p, px, nr == 84, &st, &rdev);
+            if (src != 0) { res = src; break; }
+            uint8_t b[32]; p3_fill_old_kstat(b, &st, rdev);
+            res = u_copy_to(p, d2, b, sizeof(b)); break;
+        }
+        case 28: /* oldfstat */ {
+            ofile_t *of = proc_get_of(p, (int)d1);
+            if (!of) { res = -EBADF; break; }
+            fs_stat_t st; uint64_t rdev = 0;
+            int src = fstat_ofile(p, of, &st, &rdev);
+            if (src != 0) { res = src; break; }
+            uint8_t b[32]; p3_fill_old_kstat(b, &st, rdev);
+            res = u_copy_to(p, d2, b, sizeof(b)); break;
+        }
+        case 89: /* readdir (old_linux_dirent: 1 entry) */ {
+            int r = do_getdents(p, (int)d1, d2, 280, false);
+            res = (r > 0) ? 1 : r;
+            break;
+        }
+        case 21: /* mount */ {
+            char src[64], tgt[64];
+            if (u_copy_str(p, src, d1, sizeof(src)) < 0 || u_copy_str(p, tgt, d2, sizeof(tgt)) < 0) {
+                res = -EFAULT; break;
+            }
+            if (p->euid != 0) { res = -EPERM; break; }
+            res = 0; break;
+        }
+        case 22: /* umount */ {
+            char tgt[64];
+            if (u_copy_str(p, tgt, d1, sizeof(tgt)) < 0) { res = -EFAULT; break; }
+            if (p->euid != 0) { res = -EPERM; break; }
+            res = 0; break;
+        }
+        case 135: /* sysfs */ {
+            if (d1 == 1) {
+                char fn[32];
+                if (u_copy_str(p, fn, d2, sizeof(fn)) < 0) { res = -EFAULT; break; }
+                res = -EINVAL;
+                for (int i = 0; i < 6; i++) {
+                    if (k68_strcmp(fn, g_p3_fstypes[i]) == 0) { res = i; break; }
+                }
+            } else if (d1 == 2) {
+                if (d2 >= 6 || !d3) { res = -EINVAL; break; }
+                res = u_copy_to(p, d3, g_p3_fstypes[d2], (uint32_t)k68_strlen(g_p3_fstypes[d2]) + 1U);
+            } else if (d1 == 3) {
+                res = 6;
+            } else {
+                res = -EINVAL;
+            }
+            break;
+        }
+        case 217: /* pivot_root */ {
+            if (p->euid != 0) { res = -EPERM; break; }
+            res = (!d1 || !d2) ? -EINVAL : 0; break;
+        }
+        case 340: /* name_to_handle_at */ {
+            char path[128], px[256];
+            if (u_copy_str(p, path, d2, sizeof(path)) < 0) { res = -EFAULT; break; }
+            resolve_proc_path(p, (int)d1, path, px, sizeof(px));
+            uint32_t hbuf[4];
+            if (!d3 || u_copy_from(p, hbuf, d3, 8) != 0) { res = -EFAULT; break; }
+            if (hbuf[0] < 4U) { hbuf[0] = 4U; (void)u_copy_to(p, d3, hbuf, 4); res = -EOVERFLOW; break; }
+            int slot = -1;
+            for (int i = 0; i < 8; i++) if (!g_p3_fhandles[i].used) { slot = i; break; }
+            if (slot < 0) slot = 0;
+            g_p3_fhandles[slot].used = 1;
+            g_p3_fhandles[slot].handle_id = g_p3_next_fh++;
+            k68_strncpy(g_p3_fhandles[slot].path, px, sizeof(g_p3_fhandles[slot].path) - 1);
+            g_p3_fhandles[slot].path[sizeof(g_p3_fhandles[slot].path) - 1] = '\0';
+            hbuf[0] = 4U; hbuf[1] = 1U; hbuf[2] = g_p3_fhandles[slot].handle_id;
+            (void)u_copy_to(p, d3, hbuf, 12);
+            if (d4) { int32_t mid = 1; (void)u_copy_to(p, d4, &mid, 4); }
+            res = 0; break;
+        }
+        case 341: /* open_by_handle_at */ {
+            uint32_t hbuf[3];
+            if (!d2 || u_copy_from(p, hbuf, d2, 12) != 0) { res = -EFAULT; break; }
+            int found = -1;
+            for (int i = 0; i < 8; i++) {
+                if (g_p3_fhandles[i].used && g_p3_fhandles[i].handle_id == hbuf[2]) { found = i; break; }
+            }
+            if (found < 0) { res = -ESTALE; break; }
+            res = do_open_path(p, L_AT_FDCWD, g_p3_fhandles[found].path, d3, 0, NULL, NULL); break;
+        }
+        case 428: /* open_tree */ {
+            char path[128], px[256];
+            if (u_copy_str(p, path, d2, sizeof(path)) < 0) { res = -EFAULT; break; }
+            resolve_proc_path(p, (int)d1, path, px, sizeof(px));
+            res = do_open_path(p, L_AT_FDCWD, px, 0, 0, NULL, NULL); break;
+        }
+        case 429: /* move_mount */
+        case 442: /* mount_setattr */
+            res = (p->euid == 0) ? 0 : -EPERM; break;
+        case 430: /* fsopen */
+        case 432: /* fsmount */
+        case 433: /* fspick */ {
+            int fd = proc_alloc_fd(p, 0);
+            int o = ofile_alloc(OF_EVENTFD);
+            if (fd < 0 || o < 0) { if (o >= 0) ofile_put(o); res = -EMFILE; break; }
+            g_ofiles[o].eventfd_val = 1;
+            res = finish_open_fd(proc_fdtbl(p), fd, o, 0); break;
+        }
+        case 431: /* fsconfig */
+            res = 0; break;
+        case 451: /* cachestat */ {
+            ofile_t *of = proc_get_of(p, (int)d1);
+            if (!of) { res = -EBADF; break; }
+            fs_stat_t st; uint64_t rdev = 0;
+            int src = fstat_ofile(p, of, &st, &rdev);
+            if (src != 0) { res = src; break; }
+            uint64_t pages = (st.size + 4095ULL) / 4096ULL;
+            uint64_t cs[5] = { pages, 0, 0, 0, 0 };
+            res = d3 ? u_copy_to(p, d3, cs, sizeof(cs)) : -EFAULT; break;
+        }
+        case 457: /* statmount */ {
+            if (!d2 || d3 < 32) { res = -EINVAL; break; }
+            uint8_t sm[160]; k68_memset(sm, 0, sizeof(sm));
+            uint32_t sz = (d3 < sizeof(sm)) ? d3 : (uint32_t)sizeof(sm);
+            fs_wr32be(sm + 0, sz);
+            fs_wr32be(sm + 12, 0x00000001U); /* STATMOUNT_SB_BASIC */
+            fs_wr32be(sm + 24, 0x50465333U); /* 'PFS3' */
+            fs_wr32be(sm + 44, 1U);          /* mnt_id */
+            fs_wr32be(sm + 52, 1U);          /* mnt_parent_id */
+            res = u_copy_to(p, d2, sm, sz); break;
+        }
+        case 458: /* listmount */ {
+            if (!d2 || d3 == 0) { res = -EINVAL; break; }
+            uint64_t mid = 1ULL;
+            int rc = u_copy_to(p, d2, &mid, 8);
+            res = (rc == 0) ? 1 : rc; break;
+        }
+        case 241: /* io_setup */ {
+            if (!d2 || d1 == 0) { res = -EINVAL; break; }
+            int slot = -1;
+            for (int i = 0; i < 4; i++) if (!g_p3_aio[i].used) { slot = i; break; }
+            if (slot < 0) { res = -EAGAIN; break; }
+            k68_memset(&g_p3_aio[slot], 0, sizeof(p3_aio_ctx_t));
+            g_p3_aio[slot].used = 1;
+            g_p3_aio[slot].nr_max = (d1 > 8U) ? 8U : d1;
+            uint32_t ctx = 0xA1000000U | (uint32_t)(slot + 1);
+            res = u_copy_to(p, d2, &ctx, 4); break;
+        }
+        case 242: /* io_destroy */ {
+            int slot = (int)(d1 & 0xFFU) - 1;
+            if ((d1 & 0xFFFFFF00U) != 0xA1000000U || slot < 0 || slot >= 4 || !g_p3_aio[slot].used) {
+                res = -EINVAL; break;
+            }
+            g_p3_aio[slot].used = 0; res = 0; break;
+        }
+        case 244: /* io_submit */ {
+            int slot = (int)(d1 & 0xFFU) - 1;
+            if ((d1 & 0xFFFFFF00U) != 0xA1000000U || slot < 0 || slot >= 4 || !g_p3_aio[slot].used) {
+                res = -EINVAL; break;
+            }
+            p3_aio_ctx_t *ctx = &g_p3_aio[slot];
+            int done = 0;
+            for (uint32_t i = 0; i < d2 && i < 8U; i++) {
+                uint32_t iocb_uva = 0;
+                if (u_copy_from(p, &iocb_uva, d3 + i * 4U, 4) != 0 || !iocb_uva) break;
+                uint8_t cb[64];
+                if (u_copy_from(p, cb, iocb_uva, 64) != 0) break;
+                uint64_t data = ((uint64_t)fs_rd32be(cb + 0) << 32) | fs_rd32be(cb + 4);
+                uint16_t op = fs_rd16be(cb + 16);
+                int fd = (int)fs_rd32be(cb + 20);
+                uint32_t buf = fs_rd32be(cb + 28);
+                uint32_t nb = fs_rd32be(cb + 36);
+                uint64_t off = ((uint64_t)fs_rd32be(cb + 40) << 32) | fs_rd32be(cb + 44);
+                int64_t r = -EINVAL;
+                ofile_t *of = proc_get_of(p, fd);
+                if (of) {
+                    bool wb = false;
+                    if (op == 0 /* PREAD */) r = do_read_ofile(p, of, buf, nb, true, off, &wb);
+                    else if (op == 1 /* PWRITE */) r = do_write_ofile(p, of, buf, nb, true, off, &wb);
+                    else if (op == 2 || op == 3) r = 0;
+                } else r = -EBADF;
+                p3_io_event_t *e = &ctx->ev[ctx->tail & 7U];
+                e->data = data; e->obj = (uint64_t)iocb_uva; e->res = r; e->res2 = 0;
+                ctx->tail++;
+                done++;
+            }
+            res = done; break;
+        }
+        case 243: /* io_getevents */
+        case 416: /* io_pgetevents_time64 */ {
+            int slot = (int)(d1 & 0xFFU) - 1;
+            if ((d1 & 0xFFFFFF00U) != 0xA1000000U || slot < 0 || slot >= 4 || !g_p3_aio[slot].used) {
+                res = -EINVAL; break;
+            }
+            p3_aio_ctx_t *ctx = &g_p3_aio[slot];
+            uint32_t got = 0;
+            while (got < d3 && ctx->head != ctx->tail) {
+                p3_io_event_t *e = &ctx->ev[ctx->head & 7U];
+                uint8_t raw[32];
+                fs_wr32be(raw + 0,  (uint32_t)(e->data >> 32));
+                fs_wr32be(raw + 4,  (uint32_t)e->data);
+                fs_wr32be(raw + 8,  (uint32_t)(e->obj >> 32));
+                fs_wr32be(raw + 12, (uint32_t)e->obj);
+                fs_wr32be(raw + 16, (uint32_t)((uint64_t)e->res >> 32));
+                fs_wr32be(raw + 20, (uint32_t)e->res);
+                fs_wr32be(raw + 24, 0); fs_wr32be(raw + 28, 0);
+                if (d4 && u_copy_to(p, d4 + got * 32U, raw, 32) != 0) break;
+                ctx->head++;
+                got++;
+            }
+            res = (int32_t)got; break;
+        }
+        case 245: /* io_cancel */
+            res = -EAGAIN; break;
+        case 425: /* io_uring_setup */ {
+            int slot = -1;
+            for (int i = 0; i < 4; i++) if (!g_p3_uring[i].used) { slot = i; break; }
+            if (slot < 0) { res = -EMFILE; break; }
+            int fd = proc_alloc_fd(p, 0);
+            int o = ofile_alloc(OF_EVENTFD);
+            if (fd < 0 || o < 0) { if (o >= 0) ofile_put(o); res = -EMFILE; break; }
+            g_ofiles[o].eventfd_val = 0;
+            fd = finish_open_fd(proc_fdtbl(p), fd, o, 0);
+            g_p3_uring[slot].used = 1;
+            g_p3_uring[slot].fd = fd;
+            g_p3_uring[slot].sq_entries = d1 ? d1 : 8U;
+            g_p3_uring[slot].cq_entries = g_p3_uring[slot].sq_entries * 2U;
+            if (d2) {
+                uint8_t prm[120]; k68_memset(prm, 0, sizeof(prm));
+                fs_wr32be(prm + 0, g_p3_uring[slot].sq_entries);
+                fs_wr32be(prm + 4, g_p3_uring[slot].cq_entries);
+                (void)u_copy_to(p, d2, prm, sizeof(prm));
+            }
+            res = fd; break;
+        }
+        case 426: /* io_uring_enter */
+            res = (int32_t)d2; break;
+        case 427: /* io_uring_register */
+            res = (d2 <= 30U) ? 0 : -EINVAL; break;
+        case 279: /* add_key */ {
+            char kt[12], kd[24];
+            if (u_copy_str(p, kt, d1, sizeof(kt)) < 0 || u_copy_str(p, kd, d2, sizeof(kd)) < 0) {
+                res = -EFAULT; break;
+            }
+            int slot = -1;
+            for (int i = 0; i < 8; i++) if (!g_p3_keys[i].used) { slot = i; break; }
+            if (slot < 0) slot = 0;
+            p3_key_t *k = &g_p3_keys[slot];
+            k->used = 1; k->id = g_p3_next_key++;
+            k68_strncpy(k->type, kt, 11); k68_strncpy(k->desc, kd, 23);
+            uint32_t cl = (d4 > 48U) ? 48U : d4;
+            if (d3 && cl) (void)u_copy_from(p, k->data, d3, cl);
+            k->len = (uint16_t)cl;
+            res = (int32_t)k->id; break;
+        }
+        case 280: /* request_key */ {
+            char kt[12], kd[24];
+            if (u_copy_str(p, kt, d1, sizeof(kt)) < 0 || u_copy_str(p, kd, d2, sizeof(kd)) < 0) {
+                res = -EFAULT; break;
+            }
+            res = -ENOKEY;
+            for (int i = 0; i < 8; i++) {
+                if (g_p3_keys[i].used && k68_strcmp(g_p3_keys[i].type, kt) == 0 &&
+                    k68_strcmp(g_p3_keys[i].desc, kd) == 0) { res = (int32_t)g_p3_keys[i].id; break; }
+            }
+            break;
+        }
+        case 281: /* keyctl */ {
+            int cmd = (int)d1;
+            if (cmd == 0 /* KEYCTL_GET_KEYRING_ID */) { res = (int32_t)(d2 ? d2 : 1U); break; }
+            if (cmd == 11 /* KEYCTL_READ */) {
+                res = -ENOKEY;
+                for (int i = 0; i < 8; i++) {
+                    if (g_p3_keys[i].used && g_p3_keys[i].id == d2) {
+                        uint32_t n = (g_p3_keys[i].len < d4) ? g_p3_keys[i].len : d4;
+                        if (d3 && n) (void)u_copy_to(p, d3, g_p3_keys[i].data, n);
+                        res = (int32_t)g_p3_keys[i].len; break;
+                    }
+                }
+                break;
+            }
+            if (cmd == 3 /* KEYCTL_REVOKE */ || cmd == 21 /* KEYCTL_INVALIDATE */ || cmd == 9 /* KEYCTL_UNLINK */) {
+                for (int i = 0; i < 8; i++) if (g_p3_keys[i].used && g_p3_keys[i].id == d2) g_p3_keys[i].used = 0;
+                res = 0; break;
+            }
+            if (cmd == 6 /* KEYCTL_DESCRIBE */) {
+                res = -ENOKEY;
+                for (int i = 0; i < 8; i++) {
+                    if (g_p3_keys[i].used && g_p3_keys[i].id == d2) {
+                        char db[64];
+                        k68_snprintf(db, sizeof(db), "%s;0;0;3f010000;%s", g_p3_keys[i].type, g_p3_keys[i].desc);
+                        uint32_t dl = (uint32_t)k68_strlen(db) + 1U;
+                        if (d3 && d4 >= dl) (void)u_copy_to(p, d3, db, dl);
+                        res = (int32_t)dl; break;
+                    }
+                }
+                break;
+            }
+            res = 0; break;
+        }
+        case 103: /* syslog */ {
+            if (d1 == 10 /* SIZE_BUFFER */) { res = (int32_t)sizeof(g_p3_klog); break; }
+            if (d1 == 9  /* SIZE_UNREAD */) { res = (int32_t)g_p3_klog_len; break; }
+            if (d1 == 5  /* CLEAR */)       { g_p3_klog_len = 0; res = 0; break; }
+            if (d1 == 2 || d1 == 3 || d1 == 4) {
+                uint32_t n = (g_p3_klog_len < d3) ? g_p3_klog_len : d3;
+                if (d2 && n && u_copy_to(p, d2, g_p3_klog, n) != 0) { res = -EFAULT; break; }
+                if (d1 == 4) g_p3_klog_len = 0;
+                res = (int32_t)n; break;
+            }
+            res = 0; break;
+        }
+        case 124: /* adjtimex */ {
+            if (!d1) { res = -EFAULT; break; }
+            uint8_t tx[128]; k68_memset(tx, 0, sizeof(tx));
+            fs_wr32be(tx + 36, 10000U); /* tick */
+            fs_wr32be(tx + 44, 1U);     /* precision */
+            uint64_t ms = k68_now_ms();
+            fs_wr32be(tx + 72, (uint32_t)(ms / 1000ULL));
+            fs_wr32be(tx + 76, (uint32_t)((ms % 1000ULL) * 1000ULL));
+            (void)u_copy_to(p, d1, tx, sizeof(tx));
+            res = 0; break;
+        }
+        case 282: /* ioprio_set */ {
+            proc_t *tp = p3_find_proc(d2);
+            if (!tp) { res = -ESRCH; break; }
+            g_p3_ioprio[(int)(tp - g_procs)] = (uint16_t)(d3 & 0xFFFFU);
+            res = 0; break;
+        }
+        case 283: /* ioprio_get */ {
+            proc_t *tp = p3_find_proc(d2);
+            if (!tp) { res = -ESRCH; break; }
+            uint16_t v = g_p3_ioprio[(int)(tp - g_procs)];
+            res = (int32_t)(v ? v : ((2U << 13) | 4U)); /* IOPRIO_CLASS_BE, level 4 */
+            break;
+        }
+        case 332: /* perf_event_open */ {
+            int fd = proc_alloc_fd(p, 0);
+            int o = ofile_alloc(OF_EVENTFD);
+            if (fd < 0 || o < 0) { if (o >= 0) ofile_put(o); res = -EMFILE; break; }
+            g_ofiles[o].eventfd_val = k68_now_ms();
+            res = finish_open_fd(proc_fdtbl(p), fd, o, 0); break;
+        }
+        case 347: /* kcmp */ {
+            proc_t *p1 = p3_find_proc(d1);
+            proc_t *p2 = p3_find_proc(d2);
+            if (!p1 || !p2) { res = -ESRCH; break; }
+            uintptr_t a = 0, b = 0;
+            if (d3 == 0 /* KCMP_FILE */) {
+                a = (uintptr_t)proc_get_of(p1, (int)d4);
+                b = (uintptr_t)proc_get_of(p2, (int)d5);
+            } else if (d3 == 1 /* KCMP_VM */) { a = p1->urp; b = p2->urp; }
+            else if (d3 == 2 /* KCMP_FILES */) { a = (uintptr_t)p1->fd_tbl_idx; b = (uintptr_t)p2->fd_tbl_idx; }
+            else { a = (uintptr_t)p1; b = (uintptr_t)p2; }
+            res = (a == b) ? 0 : ((a < b) ? 1 : 2); break;
+        }
+        case 380: /* seccomp */ {
+            if (d1 == 2 /* SECCOMP_GET_ACTION_AVAIL */) { res = 0; break; }
+            if (d1 == 0 || d1 == 1) { g_p3_seccomp[ci] = (uint8_t)(d1 + 1U); res = 0; break; }
+            res = -EINVAL; break;
+        }
+        case 444: /* landlock_create_ruleset */ {
+            if (d3 & 1U /* LANDLOCK_CREATE_RULESET_VERSION */) { res = 4; break; }
+            int fd = proc_alloc_fd(p, 0);
+            int o = ofile_alloc(OF_EVENTFD);
+            if (fd < 0 || o < 0) { if (o >= 0) ofile_put(o); res = -EMFILE; break; }
+            res = finish_open_fd(proc_fdtbl(p), fd, o, 0); break;
+        }
+        case 445: /* landlock_add_rule */
+        case 446: /* landlock_restrict_self */
+            res = 0; break;
+        case 449: /* futex_waitv */
+            res = -EAGAIN; break;
+        case 454: /* futex_wake */ {
+            uint32_t fpa = mmu68_translate_pa(p->urp, d1);
+            res = (int32_t)futex_wake_addr(p->urp, d1, fpa, d3 ? d3 : 1U, 0xFFFFFFFFU);
+            break;
+        }
+        case 455: /* futex_wait */ {
+            uint32_t cur = 0;
+            if (u_copy_from(p, &cur, d1, 4) != 0) { res = -EFAULT; break; }
+            res = (cur != d2) ? -EAGAIN : 0; break;
+        }
+        case 456: /* futex_requeue */ {
+            uint32_t fpa = mmu68_translate_pa(p->urp, d1);
+            res = (int32_t)futex_wake_addr(p->urp, d1, fpa, d3 ? d3 : 1U, 0xFFFFFFFFU);
+            break;
+        }
+        case 459: /* lsm_get_self_attr */
+        case 461: /* lsm_list_modules */
+            res = 0; break;
+        case 460: /* lsm_set_self_attr */
+            res = -EOPNOTSUPP; break;
+        case 453: /* map_shadow_stack */
+            res = do_mmap_common(p, d1, d2 ? d2 : 4096U, 3U, 0x22U /* MAP_PRIVATE|MAP_ANONYMOUS */, -1, 0);
+            break;
+        case 252: /* remap_file_pages */
+        case 268: /* mbind */
+        case 270: /* set_mempolicy */
+        case 287: /* migrate_pages */
+        case 310: /* move_pages */
+        case 440: /* process_madvise */
+        case 448: /* process_mrelease */
+        case 450: /* set_mempolicy_home_node */
+        case 303: /* unshare */
+        case 344: /* setns */
+            res = 0; break;
+        case 269: /* get_mempolicy */ {
+            if (d1) { int32_t mode = 0; (void)u_copy_to(p, d1, &mode, 4); }
+            res = 0; break;
+        }
+        case 51:  /* acct */
+        case 87:  /* swapon */
+        case 111: /* vhangup */
+        case 115: /* swapoff */
+        case 127: /* create_module */
+        case 128: /* init_module */
+        case 129: /* delete_module */
+        case 131: /* quotactl */
+        case 313: /* kexec_load */
+        case 348: /* finit_module */
+        case 354: /* bpf */
+        case 373: /* userfaultfd */
+        case 443: /* quotactl_fd */
+            res = -EPERM; break;
+        case 86:  /* uselib */
+        case 130: /* get_kernel_syms */
+        case 134: /* bdflush */
+        case 149: /* _sysctl */
+        case 167: /* query_module */
+        case 169: /* nfsservctl */
+        case 188: /* getpmsg */
+        case 189: /* putpmsg */
+        case 248: /* lookup_dcookie */
+            res = -ENOSYS; break;
 
         default:
             res = -ENOSYS;

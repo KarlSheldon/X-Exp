@@ -268,19 +268,52 @@ BOOL WorkbenchControlA(const char *name, const struct TagItem *tags) {
     return TRUE;
 }
 
+static char g_wb_selected_obj[160] = "";
 BOOL ChangeWorkbenchSelectionA(const char *name, struct Hook *hook, const struct TagItem *tags) {
-    (void)name; (void)hook; (void)tags;
+    (void)tags;
+    if (name && name[0]) {
+        wb_strncpy(g_wb_selected_obj, name, sizeof(g_wb_selected_obj) - 1);
+        g_wb_selected_obj[sizeof(g_wb_selected_obj) - 1] = '\0';
+    } else {
+        g_wb_selected_obj[0] = '\0';
+    }
+    if (hook && hook->h_Entry) {
+        extern ULONG CallHookPkt(struct Hook *h, APTR obj, APTR msg);
+        (void)CallHookPkt(hook, (APTR)g_wb_selected_obj, (APTR)tags);
+    }
     return TRUE;
 }
 
 BOOL MakeWorkbenchObjectVisibleA(const char *name, const struct TagItem *tags) {
-    (void)name; (void)tags;
+    (void)tags;
+    if (!name || !name[0]) return FALSE;
+#ifdef PFS3_FREESTANDING
+    if (!wb_desktop_is_drawer_open(name)) {
+        wb_desktop_open_drawer(name);
+    }
+    wb_desktop_redraw_all();
+#endif
     return TRUE;
 }
 
 ULONG WhichWorkbenchObjectA(struct Window *window, LONG x, LONG y, const struct TagItem *tags) {
-    (void)window; (void)x; (void)y; (void)tags;
-    return 0U;
+    (void)window;
+    for (int i = 0; i < g_appicon_cnt; i++) {
+        struct AppIcon *ai = g_appicons[i];
+        if (!ai) continue;
+        if (x >= ai->ai_X && x < ai->ai_X + 64 && y >= ai->ai_Y && y < ai->ai_Y + 48) {
+            if (tags) {
+                const struct TagItem *t = tags;
+                for (int g = 0; g < 16 && t->ti_Tag != TAG_DONE; g++, t++) {
+                    if (t->ti_Tag == (TAG_USER + 0x0A000011U) && t->ti_Data) { /* WBOBJA_Name */
+                        wb_strncpy((char *)(uintptr_t)t->ti_Data, ai->ai_Node.ln_Name ? ai->ai_Node.ln_Name : "", 63);
+                    }
+                }
+            }
+            return 2U; /* WBO_ICON */
+        }
+    }
+    return 0U; /* WBO_NONE */
 }
 
 BOOL wb_notify_appicon_click(struct AppIcon *ai) {
