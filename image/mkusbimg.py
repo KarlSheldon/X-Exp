@@ -170,7 +170,15 @@ def main():
                 "LoadWB\n"
             )
         with open(os.path.join(sys_dir, "S", "User-Startup"), "w") as f:
-            f.write("; User-Startup\n")
+            f.write(
+                "; User-Startup\n"
+                "If EXISTS SYS:AminetApps/ABank/AGUI\n  Assign AGUI: SYS:AminetApps/ABank/AGUI\nEndIf\n"
+                "If EXISTS SYS:AminetApps/BlitzBank\n  Assign BlitzBank: SYS:AminetApps/BlitzBank\nEndIf\n"
+                "If EXISTS SYS:AminetApps/DOpus4\n  Assign DOpus: SYS:AminetApps/DOpus4\nEndIf\n"
+                "If EXISTS SYS:AminetApps/HomeBank\n  Assign HomeBank: SYS:AminetApps/HomeBank\nEndIf\n"
+                "If EXISTS SYS:AminetApps/AmiCash\n  Assign AmiCash: SYS:AminetApps/AmiCash\n  Assign \"AmiCash v1.0:\" SYS:AminetApps/AmiCash\nEndIf\n"
+                "If EXISTS SYS:AminetApps/AmiFire\n  Assign AmiFire: SYS:AminetApps/AmiFire\nEndIf\n"
+            )
         with open(os.path.join(sys_dir, "S", "Shell-Startup"), "w") as f:
             f.write("; AmI x64 Shell Startup Script\nPrompt \"%N.%S> \"\nAlias ll List ALL\nAlias cls Echo \"*E[2J*E[H\" NOLINE\n")
         with open(os.path.join(sys_dir, "S", "Ed-Startup"), "w") as f:
@@ -871,6 +879,103 @@ def main():
             shutil.copy2(_up_json, os.path.join(_apps_root, "UPSTREAM_APPS.json"))
         if _staged_apps:
             print(f"[mkusbimg] Staged {_staged_apps} KarlSheldon apps -> SYS:Apps/ & SYS:Development/ ({_staged_docs} docs/manuals/examples with icons)")
+        # Stage 12 full larger m68k Aminet applications in their own SYS:AminetApps/<App>/ folders (on HD, 0 B in ROM)
+        _aminet_candidates = [
+            os.environ.get("AMINET_APPS_DIR", ""),
+            os.path.join(build_dir, "..", "aminet_apps"),
+            os.path.join(_repo_root_asm, "build", "aminet_apps"),
+        ]
+        _aminet_src = next((p for p in _aminet_candidates if p and os.path.isdir(p)), None)
+        if _aminet_src:
+            _aminet_meta = [
+                ("AddBase",     "AddBase",          (95, 130, 170)),
+                ("AmigaBase",   "AmigaBase",        (135, 95, 175)),
+                ("AnalytiCalc", "Analy",            (60, 150, 80)),
+                ("FileX",       "FileX.68060",      (115, 130, 175)),
+                ("JanoEditor",  "JanoEditor",       (195, 145, 65)),
+                ("MCAmiga",     "MCAmiga",          (75, 125, 170)),
+                ("Scout",       "Scout.os3",        (165, 80, 80)),
+                ("AmigaMARK",   "AmigaMARK",        (185, 95, 85)),
+                ("MysticView",  "MysticView",       (150, 85, 165)),
+                ("AmiDraw",     "AmiDraw",          (140, 110, 190)),
+                ("HippoPlayer", "HippoPlayer/HiP",  (195, 105, 55)),
+                ("AmiFire",     "AmiFire",          (200, 90, 60)),
+            ]
+            _aminet_dst_root = os.path.join(sys_dir, "AminetApps")
+            os.makedirs(_aminet_dst_root, exist_ok=True)
+            if not os.path.isfile(os.path.join(sys_dir, "AminetApps.info")):
+                with open(os.path.join(sys_dir, "AminetApps.info"), "wb") as _f:
+                    _f.write(_build_info_bytes(2, (165, 110, 65), drawer_pos=(120, 80, 560, 340)))
+            _sys_libs = os.path.join(sys_dir, "Libs")
+            _sys_mui = os.path.join(sys_dir, "MUI", "Libs", "mui")
+            _sys_fonts = os.path.join(sys_dir, "Fonts")
+            os.makedirs(_sys_libs, exist_ok=True)
+            os.makedirs(_sys_mui, exist_ok=True)
+            os.makedirs(_sys_fonts, exist_ok=True)
+            _existing_libs = {f.lower() for f in os.listdir(_sys_libs)}
+            _existing_mui = {f.lower() for f in os.listdir(_sys_mui)}
+            _existing_fonts = {f.lower() for f in os.listdir(_sys_fonts)}
+            _am_cnt = 0
+            _am_libs = 0
+            _am_mui = 0
+            _am_fonts = 0
+            for _app_name, _exe_rel, _col in _aminet_meta:
+                _sdir = os.path.join(_aminet_src, _app_name)
+                if not os.path.isdir(_sdir):
+                    continue
+                _ddir = os.path.join(_aminet_dst_root, _app_name)
+                copy_tree_symlinks(_sdir, _ddir)
+                _dicon = os.path.join(_aminet_dst_root, f"{_app_name}.info")
+                if not os.path.isfile(_dicon):
+                    with open(_dicon, "wb") as _f:
+                        _f.write(_build_info_bytes(2, _col, drawer_pos=(130, 85, 520, 320)))
+                _exe_path = os.path.join(_ddir, _exe_rel)
+                if os.path.isfile(_exe_path):
+                    os.chmod(_exe_path, 0o755)
+                    if not os.path.isfile(f"{_exe_path}.info"):
+                        with open(f"{_exe_path}.info", "wb") as _f:
+                            _f.write(_build_info_bytes(3, _col))
+                # Copy any bundled helper .library (OS2+/non-1.3, plus gadget.library v39 from AmigaBase/libs13)
+                # and MUI .mcc/.mcp without overwriting system files
+                for _dr, _, _fns in os.walk(_ddir):
+                    _rel_dr = os.path.relpath(_dr, _ddir).replace("\\", "/").lower()
+                    _is_13 = ("libs13" in _rel_dr or "/13" in _rel_dr or _rel_dr.endswith("13"))
+                    for _fn in _fns:
+                        _fp = os.path.join(_dr, _fn)
+                        _fl = _fn.lower()
+                        if _is_13 and _fl != "gadget.library":
+                            continue
+                        if _fl.endswith(".library"):
+                            if _fl not in _existing_libs:
+                                shutil.copy2(_fp, os.path.join(_sys_libs, _fn))
+                                _existing_libs.add(_fl)
+                                _am_libs += 1
+                        elif _fl.endswith((".mcc", ".mcp")):
+                            if _fl not in _existing_mui:
+                                shutil.copy2(_fp, os.path.join(_sys_mui, _fn))
+                                _existing_mui.add(_fl)
+                                _am_mui += 1
+                # Copy any bundled Fonts/ directory contents (non-clobbering) into SYS:Fonts/
+                for _froot in os.listdir(_ddir):
+                    if _froot.lower() == "fonts":
+                        _fdir = os.path.join(_ddir, _froot)
+                        if os.path.isdir(_fdir):
+                            for _fe in os.listdir(_fdir):
+                                if _fe.lower() in _existing_fonts:
+                                    continue
+                                _fsrc = os.path.join(_fdir, _fe)
+                                _fdst = os.path.join(_sys_fonts, _fe)
+                                if os.path.isdir(_fsrc):
+                                    copy_tree_symlinks(_fsrc, _fdst)
+                                    _existing_fonts.add(_fe.lower())
+                                    _am_fonts += 1
+                                elif os.path.isfile(_fsrc):
+                                    shutil.copy2(_fsrc, _fdst)
+                                    _existing_fonts.add(_fe.lower())
+                                    _am_fonts += 1
+                _am_cnt += 1
+            if _am_cnt:
+                print(f"[mkusbimg] Staged {_am_cnt} Aminet apps -> SYS:AminetApps/ (+{_am_libs} libs, +{_am_mui} MUI classes, +{_am_fonts} font entries, 0 B in ROM)")
         rexx_dir = os.path.join(sys_dir, "REXX")
         os.makedirs(rexx_dir, exist_ok=True)
         with open(os.path.join(rexx_dir, "aixasm_demo.rexx"), "w", encoding="utf-8", newline="\n") as rf:

@@ -6,6 +6,54 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __AMIGAOS68K_POSIX__
+#include <amigaos68k/amiga_lvo.h>
+#endif
+
+/* ==================== x64 Host 2D GPU Blitter Bridge ==================== */
+static int s_gpu_probed = 0, s_gpu_ok = 0;
+static int gpu_available(void)
+{
+#ifdef __AMIGAOS68K_POSIX__
+    if (!s_gpu_probed) {
+        amiga_gpu_info_t gi;
+        s_gpu_probed = 1;
+        s_gpu_ok = (amiga_gpu_ctl(0, &gi, 0) == 0) ? 1 : 0;
+    }
+    return s_gpu_ok;
+#else
+    return 0;
+#endif
+}
+
+static int gpu_fill_rect(uint32_t *fb, int fw, int x, int y, int w, int h, uint32_t col)
+{
+#ifdef __AMIGAOS68K_POSIX__
+    return 0; /* app->fb is in guest RAM; direct 32-bit fill avoids 4.8MB kernel bounce */
+    amiga_gpu_fill_req_t req;
+    req.dst_ptr = (uint32_t)(uintptr_t)fb;
+    req.dst_stride = (uint32_t)fw;
+    req.x = x; req.y = y; req.w = w; req.h = h; req.color = col;
+    return amiga_gpu_ctl(1, &req, 0) == 0;
+#else
+    (void)fb; (void)fw; (void)x; (void)y; (void)w; (void)h; (void)col;
+    return 0;
+#endif
+}
+
+static void gpu_blit_full(const uint32_t *src, uint32_t *dst, int w, int h)
+{
+#ifdef __AMIGAOS68K_POSIX__
+    if (0 && gpu_available()) {
+        amiga_gpu_blit_req_t req;
+        req.src_ptr = (uint32_t)(uintptr_t)src; req.src_stride = (uint32_t)w; req.sx = 0; req.sy = 0;
+        req.dst_ptr = (uint32_t)(uintptr_t)dst; req.dst_stride = (uint32_t)w; req.dx = 0; req.dy = 0;
+        req.w = w; req.h = h; req.op_param = 0; req.key_argb = 0;
+        if (amiga_gpu_ctl(2, &req, 0) == 0) return;
+    }
+#endif
+    memcpy(dst, src, (size_t)w * (size_t)h * sizeof(uint32_t));
+}
 
 /* ==================== 2D Framebuffer Primitives ==================== */
 
@@ -33,6 +81,7 @@ static void fb_fill_rect(uint32_t *fb, int fw, int fh, int x, int y, int w, int 
     int x1 = x + w > fw ? fw : x + w;
     int y1 = y + h > fh ? fh : y + h;
     int px, py;
+    if (x1 > x0 && y1 > y0 && gpu_fill_rect(fb, fw, x0, y0, x1 - x0, y1 - y0, col)) return;
     for (py = y0; py < y1; py++) {
         uint32_t *row = fb + py * fw;
         for (px = x0; px < x1; px++) row[px] = col;
@@ -1608,11 +1657,20 @@ static void render_dialog(ApApp *app)
 
 /* ==================== Full Workspace Renderer ==================== */
 
+static uint32_t *s_cache_fb = NULL;
+static int s_cache_w = 0, s_cache_h = 0, s_cache_valid = 0;
+static int s_c_page = -1, s_c_zoom = 0, s_c_sx = 0, s_c_sy = 0, s_c_tool = -1, s_c_tb = -1;
+static int s_c_rulers = -1, s_c_guides = -1, s_c_grid = -1, s_c_tmpl = -1, s_c_boxes = -1;
+static uint32_t s_c_sel = 0;
+static int s_c_text_edit = 0, s_c_caret = -1, s_c_anchor = -1, s_c_drag_moved = 0;
+static uint32_t s_c_hash = 0;
+
 void ap_render_app(ApApp *app)
 {
     const ApPage *pg;
     int ox, oy, pw, ph, i;
     int view_x, view_y, view_x1, view_y1;
+    int fast_hit = 0;
 
     if (!app || app->win_w < 160 || app->win_h < 120) return;
     if (!app->fb || app->fb_w != app->win_w || app->fb_h != app->win_h) {
@@ -1625,6 +1683,38 @@ void ap_render_app(ApApp *app)
 
     app->status_h = 24;
     if (app->fit_mode != 0) ap_compute_fit_zoom(app);
+
+    pg = ap_doc_active_page_c(&app->doc);
+    int cur_boxes = pg ? pg->box_count : 0;
+    uint32_t ghash = (uint32_t)cur_boxes;
+    if (pg && !app->drag.active) {
+        for (i = 0; i < pg->box_count; i++) {
+            const ApBox *b = &pg->boxes[i];
+            ghash = ghash * 1315423911u ^ (uint32_t)b->x ^ ((uint32_t)b->y << 8) ^ ((uint32_t)b->w << 16) ^ ((uint32_t)b->h << 24) ^ (uint32_t)b->text_len ^ ((uint32_t)b->selected << 31);
+        }
+    }
+    if (!app->drag.active && s_c_drag_moved) { s_cache_valid = 0; s_c_drag_moved = 0; }
+    if (app->drag.active && (app->drag.mode == 1 || app->drag.mode == 2)) s_c_drag_moved = 1;
+    int can_fast = (app->dlg_kind == AP_DLG_NONE && s_cache_valid && s_cache_fb &&
+                    (app->drag.active || ghash == s_c_hash) &&
+                    s_cache_w == app->fb_w && s_cache_h == app->fb_h &&
+                    s_c_page == app->doc.cur_page && s_c_zoom == app->zoom_pct &&
+                    s_c_sx == app->scroll_x && s_c_sy == app->scroll_y &&
+                    s_c_tool == app->active_tool && s_c_tb == app->prefs.active_tab &&
+                    s_c_rulers == app->prefs.show_rulers && s_c_guides == app->prefs.show_guides &&
+                    s_c_grid == app->prefs.show_grid && s_c_tmpl == app->doc.edit_template &&
+                    s_c_boxes == cur_boxes && s_c_sel == app->doc.sel_box_id &&
+                    s_c_text_edit == app->doc.text_edit_active &&
+                    s_c_caret == app->doc.caret_pos && s_c_anchor == app->doc.sel_anchor &&
+                    (app->drag.active ? (app->drag.mode == 1 || app->drag.mode == 2 || app->drag.mode == 3 || app->drag.mode == 8) : 1));
+    if (can_fast) {
+        gpu_blit_full(s_cache_fb, app->fb, app->fb_w, app->fb_h);
+        ap_page_origin_px(app, &ox, &oy);
+        pw = pg ? ap_dp_to_px_x(app, pg->width_dp) : 600;
+        ph = pg ? ap_dp_to_px_y(app, pg->height_dp) : 800;
+        fast_hit = 1;
+        goto draw_overlays;
+    }
 
     /* Clear pasteboard */
     fb_fill_rect(app->fb, app->fb_w, app->fb_h, 0, 0, app->fb_w, app->fb_h, 0xFF6E7888U);
@@ -1722,15 +1812,50 @@ void ap_render_app(ApApp *app)
         }
     }
 
-    /* Live rubber-band box creation preview */
-    if (app->drag.active && app->drag.mode == 3) {
+    if (!s_cache_fb || s_cache_w != app->fb_w || s_cache_h != app->fb_h) {
+        free(s_cache_fb);
+        s_cache_fb = (uint32_t *)malloc((size_t)app->fb_w * (size_t)app->fb_h * sizeof(uint32_t));
+        s_cache_w = app->fb_w; s_cache_h = app->fb_h;
+    }
+    if (s_cache_fb && !app->drag.active) {
+        gpu_blit_full(app->fb, s_cache_fb, app->fb_w, app->fb_h);
+        s_cache_valid = 1;
+        s_c_page = app->doc.cur_page; s_c_zoom = app->zoom_pct;
+        s_c_sx = app->scroll_x; s_c_sy = app->scroll_y;
+        s_c_tool = app->active_tool; s_c_tb = app->prefs.active_tab;
+        s_c_rulers = app->prefs.show_rulers; s_c_guides = app->prefs.show_guides;
+        s_c_grid = app->prefs.show_grid; s_c_tmpl = app->doc.edit_template;
+        s_c_boxes = cur_boxes; s_c_sel = app->doc.sel_box_id;
+        s_c_text_edit = app->doc.text_edit_active;
+        s_c_caret = app->doc.caret_pos; s_c_anchor = app->doc.sel_anchor; s_c_hash = ghash;
+    } else if (app->drag.active && (app->drag.mode == 4 || app->drag.mode == 5 || app->drag.mode == 6 || app->drag.mode == 7)) {
+        s_cache_valid = 0;
+    }
+
+draw_overlays:
+    /* Live interactive drag previews (move, resize, rubberband create, marquee area select) */
+    if (app->drag.active && (app->drag.mode == 1 || app->drag.mode == 2) && pg && fast_hit) {
+        for (i = 0; i < pg->box_count; i++) {
+            const ApBox *b = &pg->boxes[i];
+            if ((b->selected || b->id == app->doc.sel_box_id)) {
+                int bx = ox + ap_dp_to_px_x(app, b->x);
+                int by = oy + ap_dp_to_px_y(app, b->y);
+                int bw = ap_dp_to_px_x(app, b->w);
+                int bh = ap_dp_to_px_y(app, b->h);
+                if (bw < 0) { bx += bw; bw = -bw; }
+                if (bh < 0) { by += bh; bh = -bh; }
+                fb_stroke_rect(app->fb, app->fb_w, app->fb_h, bx, by, bw > 2 ? bw : 2, bh > 2 ? bh : 2, 2, 0xFF1A62D8U);
+            }
+        }
+    } else if (app->drag.active && (app->drag.mode == 3 || app->drag.mode == 8)) {
         int rx = ox + ap_dp_to_px_x(app, app->drag.cur_x);
         int ry = oy + ap_dp_to_px_y(app, app->drag.cur_y);
         int rw = ap_dp_to_px_x(app, app->drag.cur_w);
         int rh = ap_dp_to_px_y(app, app->drag.cur_h);
         if (rw < 0) { rx += rw; rw = -rw; }
         if (rh < 0) { ry += rh; rh = -rh; }
-        fb_stroke_rect(app->fb, app->fb_w, app->fb_h, rx, ry, rw > 2 ? rw : 2, rh > 2 ? rh : 2, 1, 0xFF1A62D8U);
+        fb_stroke_rect(app->fb, app->fb_w, app->fb_h, rx, ry, rw > 2 ? rw : 2, rh > 2 ? rh : 2, 1,
+                       app->drag.mode == 8 ? 0xFF2288FFU : 0xFF1A62D8U);
     }
 
     render_rulers(app, ox, oy);

@@ -1817,7 +1817,7 @@ void intuition_redraw_all(void) {
             if (stack[i] == g_wb_screen) redraw_single_screen(stack[i]);
             else if (stack[i]->FirstWindow) {
                 for (struct Window *w = stack[i]->FirstWindow; w; w = w->NextWindow) {
-                    if (!w->IsIconified) redraw_window_raw(w);
+                    if (!w->IsIconified && (w->OnRedraw != NULL || w->NeedsRedraw)) redraw_window_raw(w);
                 }
                 if (stack[i]->TitleVisible) draw_screen_bar(stack[i]);
             }
@@ -1825,7 +1825,7 @@ void intuition_redraw_all(void) {
         gfx_composite_screens_zorder(gfx_get_screen_bm(), g_front_screen);
         draw_tooltip_overlay(g_front_screen);
         intuition_draw_pointer(g_busy);
-        gfx_present_full();
+        gfx_present_full_raw();
         return;
     }
     /* Single-screen Workbench fast path */

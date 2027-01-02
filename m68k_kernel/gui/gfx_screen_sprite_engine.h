@@ -18,6 +18,7 @@ void gfx_screen_classify_mode(struct Screen *s, ULONG display_id, UWORD w, UWORD
 struct BitMap *gfx_screen_alloc_backing(UWORD w, UWORD h, UWORD depth, ULONG mode_flags);
 void gfx_screen_free_backing(struct BitMap *bm);
 void gfx_composite_screens_zorder(struct BitMap *dst_bm, struct Screen *front_screen);
+BOOL gfx_composite_active_multiscreen(struct BitMap *dst_bm);
 
 /* View / ViewPort / DBufInfo */
 ULONG MakeVPort(APTR view, struct ViewPort *vp);

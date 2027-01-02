@@ -3644,6 +3644,12 @@ void kickstart_register_all_modules(void) {
     {
         uint8_t *dosb = (uint8_t *)exec_find_name(&g_sysbase->LibList, "dos.library");
         if (dosb) {
+            uint8_t *root_node = (uint8_t *)exec_alloc_vec(64, MEMF_PUBLIC | MEMF_CLEAR);
+            uint8_t *dos_info  = (uint8_t *)exec_alloc_vec(64, MEMF_PUBLIC | MEMF_CLEAR);
+            if (root_node && dos_info) {
+                fs_wr32be(root_node + 0x18, ((uint32_t)(uintptr_t)dos_info) >> 2); /* rn_Info = BPTR(DosInfo) */
+                fs_wr32be(dosb + 0x22, (uint32_t)(uintptr_t)root_node);              /* dl_Root */
+            }
             fs_wr32be(dosb + 0x3E, (uint32_t)(uintptr_t)exec_find_name(&g_sysbase->LibList, "utility.library"));
             fs_wr32be(dosb + 0x42, (uint32_t)(uintptr_t)exec_find_name(&g_sysbase->LibList, "intuition.library"));
         }

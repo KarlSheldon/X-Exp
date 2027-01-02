@@ -2698,6 +2698,7 @@ void mui_register_mcc_classes(void) {
     mw_make(MUIC_NFloattext, MUIC_Floattext, 0, nfloattext_dispatch);
     mw_make(MUIC_NBalance, MUIC_Balance, 0, nbalance_dispatch);
     mw_make(MUIC_Listtree, MUIC_List, sizeof(lt_data_t), listtree_dispatch);
+    mw_make("NListtree.mcc", MUIC_List, sizeof(lt_data_t), listtree_dispatch);
     g_cl_te = mw_make(MUIC_TextEditor, MUIC_Area, sizeof(te_data_t), te_dispatch);
     mw_make(MUIC_Textinputscroll, MUIC_TextEditor, 0, textinputscroll_dispatch);
     mw_make(MUIC_Busy, MUIC_Area, sizeof(busy_data_t), busy_dispatch);

@@ -362,9 +362,9 @@ int test_main(void) {
             APTR pic = (APTR)(uintptr_t)call_r(lib, -30 /* MakePictureA */, &r);
             if (pic) {
                 memset(&r, 0, sizeof(r)); r.a[0] = (ULONG)(uintptr_t)pic; r.d[0] = 5 /* NEGATIVE */; r.a[1] = 0;
-                call_r(lib, -120 /* DoPictureMethodA */, &r);
+                call_r(lib, -138 /* DoPictureMethodA */, &r);
                 memset(&r, 0, sizeof(r)); r.a[0] = (ULONG)(uintptr_t)pic; r.d[0] = 0; r.a[1] = 0;
-                ULONG *p = (ULONG *)(uintptr_t)call_r(lib, -132 /* LockPictureA */, &r);
+                ULONG *p = (ULONG *)(uintptr_t)call_r(lib, -150 /* LockPictureA */, &r);
                 if (p && p[0] == 0xFFFFFFFFU && p[3] == 0xFF000000U) good = 1;
                 memset(&r, 0, sizeof(r)); r.a[0] = (ULONG)(uintptr_t)pic; call_r(lib, -54, &r);
             }

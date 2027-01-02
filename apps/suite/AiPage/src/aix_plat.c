@@ -312,7 +312,7 @@ int ap_plat_run(ApApp *app)
 
     while (app->running) {
         int got = amiga_wb_win_poll_event(wb_win, &ev, 25);
-        if (got > 0) {
+        while (got > 0) {
             uint32_t mods = qual_to_ap_mods(ev.qual);
             if (ev.type == AMIGA_WB_EV_CLOSE) {
                 app->running = 0;
@@ -349,6 +349,15 @@ int ap_plat_run(ApApp *app)
                 }
                 ap_handle_key(app, k, ch, mods);
             }
+            if ((ev.type == AMIGA_WB_EV_MOUSE_DOWN || ev.type == AMIGA_WB_EV_MOUSE_MOVE) &&
+                ev.w >= 320 && ev.h >= 200 &&
+                ((int)ev.w != app->win_w || (int)ev.h != app->win_h)) {
+                app->win_w = (int)ev.w;
+                app->win_h = (int)ev.h;
+                app->dirty_render = 1;
+            }
+            if (!app->running) break;
+            got = amiga_wb_win_poll_event(wb_win, &ev, 0);
         }
         if (rexx_h >= 0) {
             char rcmd[256], rres[256];

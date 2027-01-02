@@ -132,6 +132,7 @@ void gfx_set_palette_preset(int preset_id);
 void gfx_invalidate_rect(LONG x, LONG y, LONG w, LONG h);
 void gfx_present(void);
 void gfx_present_full(void);
+void gfx_present_full_raw(void);
 void gfx_draw_rect_xor(LONG x, LONG y, LONG w, LONG h);
 
 #endif

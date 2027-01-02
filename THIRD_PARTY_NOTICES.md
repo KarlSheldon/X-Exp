@@ -87,6 +87,29 @@ Fetched and built by `posix_gnu/recipes/build_gnu_*.sh` and `build_ncurses_git.s
 - **Standards Referenced:** POSIX / IEEE Std 1003.1, IEEE 802.11i (WPA/WPA2), Bluetooth L2CAP/HIDP, UEFI 2.x, USB xHCI, Intel HD Audio, AHCI, NVMe, X11R7, Wayland.
 - **Windows QEMU Test Package (`AmigaOS68k-Workbench32-Windows-QEMU.zip`):** Bundles upstream **QEMU** (`qemu-system-x86_64`) for Windows testing under GPL-2.0 and its bundled DLL licenses (see `qemu/COPYING` inside the archive).
 
-## 6. Trademarks
+## 6. Host-Staged Aminet Applications (`SYS:AminetApps/`)
+
+The 12 full (non-demo) m68k Aminet applications below are **NOT committed to Git**. They are fetched on the build host via `scripts/fetch_aminet_apps.py` into `build/aminet_apps/` and staged by `image/mkusbimg.py` into individual folders under `SYS:AminetApps/<App>/` on the PFS3 hard drive partition (**22.09 MiB extracted, 0 B in Kickstart ROM**). All rights remain with their respective upstream authors and licenses as stated inside each app's bundled `.readme` / docs:
+
+| Folder | Application | Version | Aminet Path | Author(s) |
+|---|---|---|---|---|
+| `AddBase` | AddressBase (contact database) | — | `biz/dbase/AddBase.lha` | `perrinerj@wofford.edu` |
+| `AmigaBase` | AmigaBase (programmable GUI database) | 2.6 | `biz/dbase/AmigaBase26.lha` | Steffen Gutmann (`gutmann@ieee.org`) |
+| `AnalytiCalc` | AnalytiCalc (spreadsheet) | 25.03B | `biz/spread/AnalytiCalc.lha` | Glenn Everhart |
+| `FileX` | FileX (`FileX.68060` hex editor) | 2.7a | `disk/moni/FileX-68K.lha` | Klaas Hermans & Open Source Team |
+| `JanoEditor` | JanoEditor (Intuition text editor) | 1.01d | `text/edit/JanoEditor.lha` | Cyrille Guillaume |
+| `MCAmiga` | MyCommander Amiga X-Phile Edition | 1.1 | `util/dir/MCAmigaXPE.lha` | Philip Yaromenka, Marcus Sackrow |
+| `Scout` | Scout (system monitor & inspector) | 3.6 | `util/moni/Scout_os3.lha` | Scout Open Source team, Thore Böckelmann |
+| `AmigaMARK` | AmigaMARK (benchmark suite) | 1.1 | `util/moni/AmigaMARK-amigaos3.lha` | Rupert Hausberger |
+| `MysticView` | MysticView (image viewer) | 1.07 | `gfx/show/MysticView.lha` | Timm S. Mueller |
+| `AmiDraw` | AmiDraw (2D vector editor) | 0.04 beta | `gfx/edit/AmiDraw.lha` | `SKleinheinrich@t-online.de` |
+| `HippoPlayer` | HippoPlayer (music/module player) | 2.45 | `mus/play/hippoplayer.lha` | K-P Koljonen |
+| `AmiFire` | AmiFire (lightweight web browser) | 0.9.704 | `comm/www/AmiFire.lha` | Rafal "Terror" Fajfrowski |
+
+*Note:* `TurboCalc5` (`biz/spread/TurboCalc5.lha`) was tested separately as a commercial demo on a scratch disk and is **not** bundled in `SYS:AminetApps/`.
+
+---
+
+## 7. Trademarks
 
 All product names, logos, and brands — including *Amiga*, *Kickstart*, *Workbench*, *AmigaDOS*, *ARexx*, *Microsoft*, *Windows*, *Apple*, *Mac*, *Raspberry Pi*, and *Google* — are property of their respective owners. Their mention does not imply endorsement or affiliation.

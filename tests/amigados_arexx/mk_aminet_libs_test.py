@@ -202,14 +202,14 @@ int test_main(void) {
         };
         memset(&r, 0, sizeof(r));
         r.a[0] = (ULONG)(uintptr_t)pic; r.d[0] = 1; r.a[1] = (ULONG)(uintptr_t)st;
-        (void)__amiga_lvo_call(gg, -120 /* DoPictureMethodA */, &r);
+        (void)__amiga_lvo_call(gg, -138 /* DoPictureMethodA */, &r);
         ULONG gw = 0, gh = 0;
         struct TagItem gt[] = {
             { TAG_USER + 0x47470001U, (ULONG)(uintptr_t)&gw },
             { TAG_USER + 0x47470002U, (ULONG)(uintptr_t)&gh },
             { TAG_DONE, 0 }
         };
-        (void)call2_a0a1(gg, -126 /* GetPictureAttrsA */, (ULONG)(uintptr_t)pic, (ULONG)(uintptr_t)gt);
+        (void)call2_a0a1(gg, -144 /* GetPictureAttrsA */, (ULONG)(uintptr_t)pic, (ULONG)(uintptr_t)gt);
         (void)call1(gg, -54 /* DeletePicture */, (ULONG)(uintptr_t)pic);
         if (gw != 8 || gh != 6) { fail("guigfx scale/attrs"); return 20; }
     }
@@ -596,19 +596,19 @@ int test_main(void) {
         if (!pic) { fail("MakePictureA s17"); return 20; }
         memset(&r, 0, sizeof(r));
         r.a[0] = 0; r.a[1] = (ULONG)(uintptr_t)pic; r.a[2] = 0;
-        APTR bm = (APTR)(uintptr_t)__amiga_lvo_call(gg, -114 /* CreatePictureBitMapA */, &r);
+        APTR bm = (APTR)(uintptr_t)__amiga_lvo_call(gg, -132 /* CreatePictureBitMapA */, &r);
         if (!bm) { fail("CreatePictureBitMapA"); return 20; }
         memset(&r, 0, sizeof(r));
         r.a[0] = (ULONG)(uintptr_t)bm;
         (void)__amiga_lvo_call(gfx, -924 /* FreeBitMap */, &r);
-        APTR psm = (APTR)(uintptr_t)call1(gg, -84 /* CreatePenShareMapA */, 0);
+        APTR psm = (APTR)(uintptr_t)call1(gg, -90 /* CreatePenShareMapA */, 0);
         if (!psm) { fail("CreatePenShareMapA s17"); return 20; }
         memset(&r, 0, sizeof(r));
         r.a[0] = (ULONG)(uintptr_t)psm; r.a[1] = (ULONG)(uintptr_t)pic; r.a[2] = 0;
-        APTR ch = (APTR)(uintptr_t)__amiga_lvo_call(gg, -60 /* AddPictureA */, &r);
+        APTR ch = (APTR)(uintptr_t)__amiga_lvo_call(gg, -66 /* AddPictureA */, &r);
         if (!ch) { fail("AddPictureA s17"); return 20; }
-        (void)call1(gg, -78 /* RemColorHandle */, (ULONG)(uintptr_t)ch);
-        (void)call1(gg, -90 /* DeletePenShareMap */, (ULONG)(uintptr_t)psm);
+        (void)call1(gg, -84 /* RemColorHandle */, (ULONG)(uintptr_t)ch);
+        (void)call1(gg, -96 /* DeletePenShareMap */, (ULONG)(uintptr_t)psm);
         (void)call1(gg, -54 /* DeletePicture */, (ULONG)(uintptr_t)pic);
         am_CloseLibrary(gfx);
         am_CloseLibrary(gg);

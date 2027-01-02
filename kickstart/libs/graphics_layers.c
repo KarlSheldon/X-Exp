@@ -638,11 +638,17 @@ extern BOOL gfx_get_sprite_dirty_bounds(LONG *x0, LONG *y0, LONG *x1, LONG *y1);
 extern void gfx_composite_sprites_before_present(struct BitMap *scr_bm);
 extern void gfx_restore_sprites_after_present(struct BitMap *scr_bm);
 
+extern BOOL gfx_composite_active_multiscreen(struct BitMap *dst_bm);
+static BOOL g_in_raw_present = FALSE;
+
 void gfx_present(void) {
 #ifdef PFS3_FREESTANDING
     if (!g_scr_bm.bm_ARGB) return;
     BOOL has_spr = gfx_has_active_sprites();
     if (!g_dirty && !has_spr) return;
+    if (!g_in_raw_present && gfx_composite_active_multiscreen(&g_scr_bm)) {
+        gfx_invalidate_rect(0, 0, (LONG)g_scr_w, (LONG)g_scr_h);
+    }
     if (has_spr) gfx_composite_sprites_before_present(&g_scr_bm);
     LONG sx0 = 0, sy0 = 0, sx1 = 0, sy1 = 0;
     if (gfx_get_sprite_dirty_bounds(&sx0, &sy0, &sx1, &sy1)) {
@@ -678,6 +684,12 @@ void gfx_present(void) {
 void gfx_present_full(void) {
     gfx_invalidate_rect(0, 0, (LONG)g_scr_w, (LONG)g_scr_h);
     gfx_present();
+}
+
+void gfx_present_full_raw(void) {
+    g_in_raw_present = TRUE;
+    gfx_present_full();
+    g_in_raw_present = FALSE;
 }
 
 void InitRastPort(struct RastPort *rp) {

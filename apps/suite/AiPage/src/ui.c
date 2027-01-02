@@ -1264,6 +1264,8 @@ void ap_handle_mouse_down(ApApp *app, int mx, int my, int button, int dbl_click,
             app->drag.start_my = my;
             app->drag.orig_x = hit->x;
             app->drag.orig_y = hit->y;
+            app->drag.cur_x = 0;
+            app->drag.cur_y = 0;
         }
     } else {
         if (!(mods & AP_MOD_SHIFT)) {
@@ -1274,6 +1276,18 @@ void ap_handle_mouse_down(ApApp *app, int mx, int my, int button, int dbl_click,
             app->doc.sel_box_id = 0;
         }
         app->doc.text_edit_active = 0;
+        if (app->active_tool == AP_TOOL_POINTER) {
+            app->drag.active = 1;
+            app->drag.mode = 8;
+            app->drag.start_mx = mx;
+            app->drag.start_my = my;
+            app->drag.orig_x = dpx;
+            app->drag.orig_y = dpy;
+            app->drag.cur_x = dpx;
+            app->drag.cur_y = dpy;
+            app->drag.cur_w = 0;
+            app->drag.cur_h = 0;
+        }
     }
     app->dirty_render = 1;
 }
@@ -1342,22 +1356,27 @@ void ap_handle_mouse_move(ApApp *app, int mx, int my, uint32_t mods)
         app->drag.cur_h = snap_dp(app, ddy);
     } else if (app->drag.mode == 1) {
         ApPage *pg = ap_doc_active_page(&app->doc);
-        if (pg && (ddx != 0 || ddy != 0)) {
-            int32_t sdx = snap_dp(app, ddx);
-            int32_t sdy = snap_dp(app, ddy);
-            if (sdx != 0 || sdy != 0) {
+        if (pg) {
+            int32_t tdx = snap_dp(app, ddx);
+            int32_t tdy = snap_dp(app, ddy);
+            int32_t step_x = tdx - app->drag.cur_x;
+            int32_t step_y = tdy - app->drag.cur_y;
+            if (step_x != 0 || step_y != 0) {
                 for (int k = 0; k < pg->box_count; k++) {
                     ApBox *bk = &pg->boxes[k];
                     if ((bk->selected || bk->id == app->doc.sel_box_id) && !bk->locked) {
-                        bk->x += sdx;
-                        bk->y += sdy;
+                        bk->x += step_x;
+                        bk->y += step_y;
                     }
                 }
-                app->drag.start_mx = mx;
-                app->drag.start_my = my;
+                app->drag.cur_x = tdx;
+                app->drag.cur_y = tdy;
                 app->doc.modified = 1;
             }
         }
+    } else if (app->drag.mode == 8) {
+        app->drag.cur_w = ddx;
+        app->drag.cur_h = ddy;
     } else if (app->drag.mode == 2) {
         ApBox *sel = ap_doc_selected_box(&app->doc);
         if (sel) {
@@ -1416,6 +1435,29 @@ void ap_handle_mouse_up(ApApp *app, int mx, int my, int button)
             ap_set_status(app, "Created Box #%u", (unsigned)nb->id);
         }
         app->active_tool = AP_TOOL_POINTER;
+    } else if (app->drag.mode == 8) {
+        ApPage *pg = ap_doc_active_page(&app->doc);
+        int32_t x0 = app->drag.cur_x, y0 = app->drag.cur_y;
+        int32_t x1 = x0 + app->drag.cur_w, y1 = y0 + app->drag.cur_h;
+        if (x1 < x0) { int32_t t = x0; x0 = x1; x1 = t; }
+        if (y1 < y0) { int32_t t = y0; y0 = y1; y1 = t; }
+        if (pg && (x1 - x0 > 30 || y1 - y0 > 30)) {
+            int cnt = 0;
+            uint32_t last_id = 0;
+            for (int k = 0; k < pg->box_count; k++) {
+                ApBox *b = &pg->boxes[k];
+                int32_t bx0 = b->x, by0 = b->y, bx1 = b->x + b->w, by1 = b->y + b->h;
+                if (bx1 < bx0) { int32_t t = bx0; bx0 = bx1; bx1 = t; }
+                if (by1 < by0) { int32_t t = by0; by0 = by1; by1 = t; }
+                if (bx1 >= x0 && bx0 <= x1 && by1 >= y0 && by0 <= y1) {
+                    b->selected = 1;
+                    last_id = b->id;
+                    cnt++;
+                }
+            }
+            if (last_id) app->doc.sel_box_id = last_id;
+            ap_set_status(app, "Selected %d box(es) in area", cnt);
+        }
     }
 
     app->drag.active = 0;

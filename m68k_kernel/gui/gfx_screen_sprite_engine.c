@@ -209,7 +209,8 @@ static ULONG read_planar_pen_row(const struct BitMap *bm, ULONG depth, ULONG sy,
     ULONG pen = 0;
     for (ULONG p = 0; p < depth; p++) {
         const UBYTE *pl = bm->Planes[p];
-        if (pl && pl != (const UBYTE *)(uintptr_t)0xFFFFFFFFUL && (pl[byte_off] & mask)) {
+        uintptr_t pa = (uintptr_t)pl;
+        if (pa >= 0x00001000UL && pa < 0xE0000000UL && (pl[byte_off] & mask)) {
             pen |= (1UL << p);
         }
     }
@@ -376,6 +377,12 @@ static void blit_screen_to_dst(struct BitMap *dst_bm, const struct BitMap *src_b
             }
         }
     }
+}
+
+BOOL gfx_composite_active_multiscreen(struct BitMap *dst_bm) {
+    if (!g_screen_head_ptr || !gfx_is_multi_screen_active(*g_screen_head_ptr)) return FALSE;
+    gfx_composite_screens_zorder(dst_bm, *g_screen_head_ptr);
+    return TRUE;
 }
 
 void gfx_composite_screens_zorder(struct BitMap *dst_bm, struct Screen *front_screen) {

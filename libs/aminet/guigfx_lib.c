@@ -27,9 +27,11 @@ typedef struct {
 } ggfx_ch_t;
 
 #define GGCH_MAGIC 0x47474348UL
+#define GGPSM_MAGIC 0x4747504DUL
 #define RECTFMT_ARGB 2UL
 
 typedef struct {
+    ULONG magic; /* 'GGPM' */
     ULONG colors;
     ULONG entries[256];
     ULONG ref_count;
@@ -87,6 +89,7 @@ void c_DeletePicture(ggfx_pic_t *p) {
 }
 static APTR ggfx_add_ch(APTR psm_ptr, APTR src, ULONG kind) {
     if (!src) return NULL;
+    if (psm_ptr && ((ggfx_psm_t *)psm_ptr)->magic != GGPSM_MAGIC) return NULL;
     ggfx_ch_t *ch = (ggfx_ch_t *)am_AllocMem(sizeof(*ch), MEMF_PUBLIC | MEMF_CLEAR);
     if (!ch) return NULL;
     ch->magic = GGCH_MAGIC;
@@ -113,7 +116,7 @@ void c_RemColorHandle(APTR ch_ptr) {
     if (!ch || ch->magic != GGCH_MAGIC) return;
     if (ch->psm) {
         ggfx_psm_t *psm = (ggfx_psm_t *)ch->psm;
-        if (psm->ref_count > 0) psm->ref_count--;
+        if (psm->magic == GGPSM_MAGIC && psm->ref_count > 0) psm->ref_count--;
     }
     ch->magic = 0;
     am_FreeMem(ch, sizeof(*ch));
@@ -121,10 +124,15 @@ void c_RemColorHandle(APTR ch_ptr) {
 APTR c_CreatePenShareMapA(const struct TagItem *tags) {
     (void)tags;
     ggfx_psm_t *p = (ggfx_psm_t *)am_AllocMem(sizeof(*p), MEMF_PUBLIC | MEMF_CLEAR);
-    if (p) p->colors = 256;
+    if (p) { p->magic = GGPSM_MAGIC; p->colors = 256; }
     return p;
 }
-void c_DeletePenShareMap(APTR psm) { if (psm) am_FreeMem(psm, sizeof(ggfx_psm_t)); }
+void c_DeletePenShareMap(APTR psm) {
+    ggfx_psm_t *p = (ggfx_psm_t *)psm;
+    if (!p || p->magic != GGPSM_MAGIC) return;
+    p->magic = 0;
+    am_FreeMem(p, sizeof(ggfx_psm_t));
+}
 APTR c_ObtainDrawHandleA(APTR psm, APTR rp, APTR cm, const struct TagItem *tags) {
     (void)cm; (void)tags;
     ggfx_dh_t *d = (ggfx_dh_t *)am_AllocMem(sizeof(*d), MEMF_PUBLIC | MEMF_CLEAR);
@@ -313,12 +321,34 @@ ULONG c_SetPictureAttrsA(ggfx_pic_t *pic, const struct TagItem *tags) {
     return cnt;
 }
 
+BOOL c_UpdatePicture(ggfx_pic_t *pic) {
+    (void)pic;
+    return TRUE;
+}
+ULONG c_MapPaletteA(APTR dh, APTR palette, APTR pentab, const struct TagItem *tags) {
+    (void)dh; (void)palette; (void)pentab; (void)tags;
+    return 0;
+}
+LONG c_MapPenA(APTR dh, ULONG rgb, const struct TagItem *tags) {
+    (void)dh; (void)rgb; (void)tags;
+    return 1;
+}
+BOOL c_IsPictureA(CONST_STRPTR name, const struct TagItem *tags) {
+    (void)name; (void)tags;
+    return FALSE;
+}
+BOOL c_CreatePictureMaskA(ggfx_pic_t *pic, UBYTE *mask, UWORD maskwidth, const struct TagItem *tags) {
+    (void)pic; (void)mask; (void)maskwidth; (void)tags;
+    return FALSE;
+}
+
 AMINET_LIB_BASE_STUBS(ggfx, ggfx_init)
 LVO_FN4(_gg_makepic,  c_MakePictureA,           "%a0", "%d0", "%d1", "%a1")
 LVO_FN2(_gg_loadpic,  c_LoadPictureA,           "%a0", "%a1")
 LVO_FN6(_gg_readpic,  c_ReadPictureA,           "%a0", "%a1", "%d0", "%d1", "%d2", "%d3")
 LVO_FN2(_gg_clonepic, c_ClonePictureA,          "%a0", "%a1")
 LVO_FN1(_gg_delpic,   c_DeletePicture,          "%a0")
+LVO_FN1(_gg_updpic,   c_UpdatePicture,          "%a0")
 LVO_FN3(_gg_addpic,   c_AddPictureA,            "%a0", "%a1", "%a2")
 LVO_FN3(_gg_addpal,   c_AddPaletteA,            "%a0", "%a1", "%a2")
 LVO_FN5(_gg_addarr,   c_AddPixelArrayA,         "%a0", "%a1", "%d0", "%d1", "%a2")
@@ -328,41 +358,50 @@ LVO_FN1(_gg_delpsm,   c_DeletePenShareMap,      "%a0")
 LVO_FN4(_gg_obtdh,    c_ObtainDrawHandleA,      "%a0", "%a1", "%a2", "%a3")
 LVO_FN1(_gg_reldh,    c_ReleaseDrawHandle,      "%a0")
 LVO_FN5(_gg_drawpic,  c_DrawPictureA,           "%a0", "%a1", "%d0", "%d1", "%a2")
+LVO_FN4(_gg_mappal,   c_MapPaletteA,            "%a0", "%a1", "%a2", "%a3")
+LVO_FN3(_gg_mappen,   c_MapPenA,                "%a0", "%a1", "%a2")
 LVO_FN3(_gg_crbm,     c_CreatePictureBitMapA,   "%a0", "%a1", "%a2")
 LVO_FN3(_gg_dopic,    c_DoPictureMethodA,       "%a0", "%d0", "%a1")
 LVO_FN2(_gg_getattrs, c_GetPictureAttrsA,       "%a0", "%a1")
 LVO_FN3(_gg_lockpic,  c_LockPictureA,           "%a0", "%d0", "%a1")
 LVO_FN2(_gg_unlkpic,  c_UnLockPicture,          "%a0", "%d0")
+LVO_FN2(_gg_ispic,    c_IsPictureA,             "%a0", "%a1")
 LVO_FN6(_gg_crddh,    c_CreateDirectDrawHandleA,"%a0", "%d0", "%d1", "%d2", "%d3", "%a1")
 LVO_FN1(_gg_delddh,   c_DeleteDirectDrawHandle, "%a0")
 LVO_FN5(_gg_ddtc,     c_DirectDrawTrueColorA,   "%a0", "%a1", "%d0", "%d1", "%a2")
+LVO_FN4(_gg_crmask,   c_CreatePictureMaskA,     "%a0", "%a1", "%d0", "%a2")
 LVO_FN2(_gg_setattrs, c_SetPictureAttrsA,       "%a0", "%a1")
 
 static const ULONG g_ggfx_functable[] __attribute__((used, section(".text.romtag"))) = {
     (ULONG)_ggfx_open_entry, (ULONG)_ggfx_close_entry, (ULONG)_ggfx_expunge_entry, (ULONG)_ggfx_extfunc_entry,
-    (ULONG)_gg_makepic,  /* -30 */
-    (ULONG)_gg_loadpic,  /* -36 */
-    (ULONG)_gg_readpic,  /* -42 */
-    (ULONG)_gg_clonepic, /* -48 */
-    (ULONG)_gg_delpic,   /* -54 */
-    (ULONG)_gg_addpic,   /* -60 */
-    (ULONG)_gg_addpal,   /* -66 */
-    (ULONG)_gg_addarr,   /* -72 */
-    (ULONG)_gg_remch,    /* -78 */
-    (ULONG)_gg_crpsm,    /* -84 */
-    (ULONG)_gg_delpsm,   /* -90 */
-    (ULONG)_gg_obtdh,    /* -96 */
-    (ULONG)_gg_reldh,    /* -102 */
-    (ULONG)_gg_drawpic,  /* -108 */
-    (ULONG)_gg_crbm,     /* -114 */
-    (ULONG)_gg_dopic,    /* -120 */
-    (ULONG)_gg_getattrs, /* -126 */
-    (ULONG)_gg_lockpic,  /* -132 */
-    (ULONG)_gg_unlkpic,  /* -138 */
-    (ULONG)_gg_crddh,    /* -144 CreateDirectDrawHandleA */
-    (ULONG)_gg_delddh,   /* -150 DeleteDirectDrawHandle */
-    (ULONG)_gg_ddtc,     /* -156 DirectDrawTrueColorA */
-    (ULONG)_gg_setattrs, /* -162 SetPictureAttrsA */
+    (ULONG)_gg_makepic,  /* -30  MakePictureA */
+    (ULONG)_gg_loadpic,  /* -36  LoadPictureA */
+    (ULONG)_gg_readpic,  /* -42  ReadPictureA */
+    (ULONG)_gg_clonepic, /* -48  ClonePictureA */
+    (ULONG)_gg_delpic,   /* -54  DeletePicture */
+    (ULONG)_gg_updpic,   /* -60  UpdatePicture */
+    (ULONG)_gg_addpic,   /* -66  AddPictureA */
+    (ULONG)_gg_addpal,   /* -72  AddPaletteA */
+    (ULONG)_gg_addarr,   /* -78  AddPixelArrayA */
+    (ULONG)_gg_remch,    /* -84  RemColorHandle */
+    (ULONG)_gg_crpsm,    /* -90  CreatePenShareMapA */
+    (ULONG)_gg_delpsm,   /* -96  DeletePenShareMap */
+    (ULONG)_gg_obtdh,    /* -102 ObtainDrawHandleA */
+    (ULONG)_gg_reldh,    /* -108 ReleaseDrawHandle */
+    (ULONG)_gg_drawpic,  /* -114 DrawPictureA */
+    (ULONG)_gg_mappal,   /* -120 MapPaletteA */
+    (ULONG)_gg_mappen,   /* -126 MapPenA */
+    (ULONG)_gg_crbm,     /* -132 CreatePictureBitMapA */
+    (ULONG)_gg_dopic,    /* -138 DoPictureMethodA */
+    (ULONG)_gg_getattrs, /* -144 GetPictureAttrsA */
+    (ULONG)_gg_lockpic,  /* -150 LockPictureA */
+    (ULONG)_gg_unlkpic,  /* -156 UnLockPicture */
+    (ULONG)_gg_ispic,    /* -162 IsPictureA */
+    (ULONG)_gg_crddh,    /* -168 CreateDirectDrawHandleA */
+    (ULONG)_gg_delddh,   /* -174 DeleteDirectDrawHandle */
+    (ULONG)_gg_ddtc,     /* -180 DirectDrawTrueColorA */
+    (ULONG)_gg_crmask,   /* -186 CreatePictureMaskA */
+    (ULONG)_gg_setattrs, /* -192 SetPictureAttrsA (clean-room extension) */
     0xFFFFFFFFUL
 };
 AMINET_LIB_ROMTAG(ggfx, "guigfx.library", "guigfx 20.0 (Clean-Room)", 20)

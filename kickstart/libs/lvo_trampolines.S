@@ -330,14 +330,51 @@ LVO3 lvo2_util_callhook,   CallHookPkt,            %a0, %a2, %a1
 LVO2 lvo2_util_amiga2date, Amiga2Date,             %d0, %a0
 LVO1 lvo2_util_date2amiga, Date2Amiga,             %a0
 LVO1 lvo2_util_checkdate,  CheckDate,              %a0
-LVO2 lvo2_util_smult32,    Util_SMult32,           %d0, %d1
-LVO2 lvo2_util_umult32,    Util_UMult32,           %d0, %d1
+.global lvo2_util_smult32
+lvo2_util_smult32:
+    movem.l %d1-%d7/%a0-%a6, -(%sp)
+    move.l  %d1, -(%sp)
+    move.l  %d0, -(%sp)
+    jsr     Util_SMult32
+    addq.l  #8, %sp
+    movem.l (%sp)+, %d1-%d7/%a0-%a6
+    rts
+
+.global lvo2_util_umult32
+lvo2_util_umult32:
+    movem.l %d1-%d7/%a0-%a6, -(%sp)
+    move.l  %d1, -(%sp)
+    move.l  %d0, -(%sp)
+    jsr     Util_UMult32
+    addq.l  #8, %sp
+    movem.l (%sp)+, %d1-%d7/%a0-%a6
+    rts
+
 LVO3 lvo2_util_strnicmp,   Util_Strnicmp,          %a0, %a1, %d0
 LVO1 lvo2_util_toupper,    Util_ToUpper,           %d0
 LVO1 lvo2_util_tolower,    Util_ToLower,           %d0
 LVO2 lvo2_util_applytag,   ApplyTagChanges,        %a0, %a1
-LVO2 lvo2_util_smult64,    Util_SMult64,           %d0, %d1
-LVO2 lvo2_util_umult64,    Util_UMult64,           %d0, %d1
+
+.global lvo2_util_smult64
+lvo2_util_smult64:
+    movem.l %d2-%d7/%a0-%a6, -(%sp)
+    move.l  %d1, -(%sp)
+    move.l  %d0, -(%sp)
+    jsr     Util_SMult64
+    addq.l  #8, %sp
+    movem.l (%sp)+, %d2-%d7/%a0-%a6
+    rts
+
+.global lvo2_util_umult64
+lvo2_util_umult64:
+    movem.l %d2-%d7/%a0-%a6, -(%sp)
+    move.l  %d1, -(%sp)
+    move.l  %d0, -(%sp)
+    jsr     Util_UMult64
+    addq.l  #8, %sp
+    movem.l (%sp)+, %d2-%d7/%a0-%a6
+    rts
+
 LVO0 lvo2_util_uniqueid,   Util_GetUniqueID
 LVO2 lvo2_util_allocno,    AllocNamedObjectA,      %a0, %a1
 LVO2 lvo2_util_addno,      AddNamedObject,         %a0, %a1
@@ -347,10 +384,10 @@ LVO1 lvo2_util_noname,     NamedObjectName,        %a0
 LVO1 lvo2_util_relno,      ReleaseNamedObject,     %a0
 LVO2 lvo2_util_remno,      RemNamedObject,         %a0, %a1
 
-/* SDivMod32 / UDivMod32 return quotient in D0 and remainder in D1 */
+/* SDivMod32 / UDivMod32 return quotient in D0 and remainder in D1, preserving A0/A1 */
 .global lvo2_util_sdivmod32
 lvo2_util_sdivmod32:
-    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    movem.l %d2-%d7/%a0-%a6, -(%sp)
     subq.l  #4, %sp
     move.l  %sp, -(%sp)
     move.l  %d1, -(%sp)
@@ -358,12 +395,12 @@ lvo2_util_sdivmod32:
     jsr     Util_SDivMod32
     lea     12(%sp), %sp
     move.l  (%sp)+, %d1
-    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    movem.l (%sp)+, %d2-%d7/%a0-%a6
     rts
 
 .global lvo2_util_udivmod32
 lvo2_util_udivmod32:
-    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    movem.l %d2-%d7/%a0-%a6, -(%sp)
     subq.l  #4, %sp
     move.l  %sp, -(%sp)
     move.l  %d1, -(%sp)
@@ -371,7 +408,7 @@ lvo2_util_udivmod32:
     jsr     Util_UDivMod32
     lea     12(%sp), %sp
     move.l  (%sp)+, %d1
-    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    movem.l (%sp)+, %d2-%d7/%a0-%a6
     rts
 
 /* ==================== ALL 6 Math Libraries ==================== */
@@ -1560,7 +1597,7 @@ LVO3 lvo2_util_strncat,      Util_Strncat,           %a1, %a0, %d0
 
 .global lvo2_util_sdivmod64
 lvo2_util_sdivmod64:
-    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    movem.l %d2-%d7/%a0-%a6, -(%sp)
     subq.l  #4, %sp
     move.l  %sp, -(%sp)
     move.l  %d2, -(%sp)
@@ -1569,12 +1606,12 @@ lvo2_util_sdivmod64:
     jsr     Util_SDivMod64
     lea     16(%sp), %sp
     move.l  (%sp)+, %d1
-    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    movem.l (%sp)+, %d2-%d7/%a0-%a6
     rts
 
 .global lvo2_util_udivmod64
 lvo2_util_udivmod64:
-    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    movem.l %d2-%d7/%a0-%a6, -(%sp)
     subq.l  #4, %sp
     move.l  %sp, -(%sp)
     move.l  %d2, -(%sp)
@@ -1583,7 +1620,7 @@ lvo2_util_udivmod64:
     jsr     Util_UDivMod64
     lea     16(%sp), %sp
     move.l  (%sp)+, %d1
-    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    movem.l (%sp)+, %d2-%d7/%a0-%a6
     rts
 
 /* ==================== OS 3.2 Complete exec.library LVOs ==================== */
